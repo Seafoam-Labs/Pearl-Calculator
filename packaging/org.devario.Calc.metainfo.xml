@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.devario.Calc</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="org.devario"><name>Devario Calculator contributors</name></developer>
+  <url type="homepage">https://github.com/Seafoam-Labs/Devaro-Calc</url>
+  <content_rating type="oars-1.1"/>
+  <name>Devario Calculator</name>
+  <summary>Calculator with a keypad, direct entry, and session history</summary>
+  <description>
+    <p>Calculate with the keypad or by typing an expression: addition, subtraction, multiplication, division, powers, parentheses, and mod(a,b).</p>
+    <p>A dropdown switches between Basic, Scientific, and Programmer grammars. Scientific adds Pearl's function set and pi; Programmer reads integers in hex, dec, oct, or bin and adds the bitwise operators AND, OR, XOR, NAND, NOR, LSH, RSH, and NOT.</p>
+    <p>A clock toggle expands the session history panel out of the side of the window. It lists every calculation made in this session, newest first. Selecting an entry recalls its expression into the entry, and clearing the history empties it. Nothing is written to disk: the history lives only for the current session.</p>
+  </description>
+  <keywords>
+    <keyword>calculator</keyword>
+    <keyword>history</keyword>
+    <keyword>math</keyword>
+    <keyword>scientific</keyword>
+    <keyword>programmer</keyword>
+    <keyword>bitwise</keyword>
+  </keywords>
+  <launchable type="desktop-id">org.devario.Calc.desktop</launchable>
+  <provides><binary>devario-calc</binary></provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-21"/>
+  </releases>
+</component>
