@@ -1,4 +1,3 @@
-//! Area. Base unit: square metre.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -11,12 +10,12 @@ pub const table = [_]units.Unit{
     units.scaled("sqkm", 1e6),
     units.scaled("sqin", 0.00064516),
     units.scaled("sqft", 0.09290304),
-    units.scaled("sqyd", 0.83612736), // exactly 9 sqft
+    units.scaled("sqyd", 0.83612736),
     units.scaled("sqmi", 2589988.110336),
 };
 
 pub const name = "Area";
-pub const defaults = units.Pair{ .from = 2, .to = 6 }; // sqm, sqft
+pub const defaults = units.Pair{ .from = 2, .to = 6 };
 
 test "area matches the published definitions" {
     const tolerance = 1e-7;

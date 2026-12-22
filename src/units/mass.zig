@@ -1,4 +1,3 @@
-//! Mass. Base unit: kilogram.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -14,7 +13,7 @@ pub const table = [_]units.Unit{
 };
 
 pub const name = "Mass";
-pub const defaults = units.Pair{ .from = 2, .to = 5 }; // kg, lb
+pub const defaults = units.Pair{ .from = 2, .to = 5 };
 
 test "mass matches the published definitions" {
     const tolerance = 1e-7;

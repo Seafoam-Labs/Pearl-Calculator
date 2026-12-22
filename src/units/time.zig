@@ -1,4 +1,3 @@
-//! Time. Base unit: second.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -12,11 +11,11 @@ pub const table = [_]units.Unit{
     units.scaled("h", 3600),
     units.scaled("d", 86400),
     units.scaled("wk", 604800),
-    units.scaled("yr", 31557600), // the Julian year, 365.25 days
+    units.scaled("yr", 31557600),
 };
 
 pub const name = "Time";
-pub const defaults = units.Pair{ .from = 4, .to = 5 }; // min, h
+pub const defaults = units.Pair{ .from = 4, .to = 5 };
 
 test "time matches the published definitions" {
     const tolerance = 1e-7;

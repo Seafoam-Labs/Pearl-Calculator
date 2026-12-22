@@ -1,4 +1,3 @@
-//! Speed. Base unit: metre per second.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -12,7 +11,7 @@ pub const table = [_]units.Unit{
 };
 
 pub const name = "Speed";
-pub const defaults = units.Pair{ .from = 1, .to = 2 }; // kmh, mph
+pub const defaults = units.Pair{ .from = 1, .to = 2 };
 
 test "speed matches the published definitions" {
     const tolerance = 1e-7;

@@ -1,4 +1,3 @@
-//! Energy. Base unit: joule.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -16,7 +15,7 @@ pub const table = [_]units.Unit{
 };
 
 pub const name = "Energy";
-pub const defaults = units.Pair{ .from = 1, .to = 4 }; // kj, kcal
+pub const defaults = units.Pair{ .from = 1, .to = 4 };
 
 test "energy matches the published definitions" {
     const tolerance = 1e-7;

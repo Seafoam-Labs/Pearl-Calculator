@@ -1,10 +1,3 @@
-//! The shared core for the modes that work in 64-bit floats: the value types, the
-//! limits, the display formatting, and the grammar skeleton the f64 modes share.
-//! Each mode file owns the one decision that makes its grammar its own — its gate,
-//! which says what a name means — so Basic and Scientific differ only in which
-//! names resolve, and their arithmetic is provably the same code. Programmer mode is
-//! an integer mode with its own tokenizer, operator table and formatting
-//! (`prog.zig`), but it shares these types and limits.
 const std = @import("std");
 
 pub const input_limit = 512;
@@ -20,14 +13,11 @@ pub const Diagnostic = struct { kind: Failure, position: usize };
 
 pub const Mode = enum { basic, scientific, programmer, units };
 
-// The numeral system the digits are read in. Programmer mode uses all four; the
-// other modes read decimal only.
 pub const Base = enum(u8) {
     bin = 2,
     oct = 8,
     dec = 10,
     hex = 16,
-    /// The value of `c` as a digit in this base, or null if it is not one.
     pub fn digit(self: Base, c: u8) ?u8 {
         const value: u8 = switch (c) {
             '0'...'9' => c - '0',
@@ -51,9 +41,6 @@ pub const Outcome = union(enum) { incomplete, value: Value, diagnostic: Diagnost
 
 pub const Token = union(enum) { end, number: f64, name: []const u8, symbol: u8 };
 
-// The operators the f64 modes share. Precedence is the shared one: additive below
-// multiplicative, unary signs at 3 (below the power), power at 4. Programmer mode
-// has its own table, because bitwise precedence is a different order there.
 pub const Op = enum {
     add,
     sub,
@@ -88,23 +75,13 @@ pub const Op = enum {
     }
 };
 
-/// The one name every mode knows, and the only one basic's gate resolves. `mod`
-/// keeps the dividend's sign.
 pub fn mod(a: f64, b: f64) Failure!f64 {
     if (b == 0) return error.DivisionByZero;
     return @rem(a, b);
 }
 
-/// A mode's gate: what a name means. Basic's resolves only `mod(a,b)`;
-/// scientific's resolves Pearl's function set and the constants. This is the whole
-/// difference between the two grammars.
 pub const Gate = *const fn (parser: *Parser, name: []const u8, depth: usize) Failure!f64;
 
-/// Reads one number, advancing `cursor` past it, and returns its value. This is the
-/// number rule every mode shares, so a quantity means the same thing in the f64
-/// grammars and in the units mode: digits and a decimal point, then `e` next to
-/// digits as an exponent. Standing alone, `e` is a name, and only the gate decides
-/// what it means.
 pub fn readNumber(input: []const u8, cursor: *usize) Failure!f64 {
     const start = cursor.*;
     cursor.* += 1;
@@ -172,7 +149,7 @@ pub const Parser = struct {
     pub fn run(self: *Parser) Failure!f64 {
         try self.next();
         const value = try self.expression(0, 0);
-        if (self.is(',')) return error.NumberFormat; // thousands separators are not inputs
+        if (self.is(',')) return error.NumberFormat;
         if (self.token != .end) return error.Syntax;
         return value;
     }
@@ -197,7 +174,6 @@ pub const Parser = struct {
                 try self.require(')');
                 break :blk v;
             },
-            // The mode's gate is the only thing that decides what a name means.
             .name => |name| blk: {
                 try self.next();
                 break :blk try self.checked(try self.gate(self, name, depth + 1));
@@ -227,8 +203,6 @@ pub fn evaluate(input: []const u8, gate: Gate) Outcome {
     return .{ .value = format(number) };
 }
 
-// Round once to 15 significant digits, then lay out the decimal ourselves so
-// display, history and any later copy or continuation share one value.
 pub fn format(number: f64) Value {
     var result: Value = .{};
     if (number == 0) {
@@ -239,8 +213,6 @@ pub fn format(number: f64) Value {
     var scientific: [64]u8 = undefined;
     const text = std.fmt.bufPrint(&scientific, "{e:.14}", .{@abs(number)}) catch unreachable;
     const e = std.mem.indexOfScalar(u8, text, 'e').?;
-    // Rounding the largest finite f64 upward to 15 digits would produce an
-    // unparseable infinity. Round that one boundary down by one decimal ULP.
     if (!std.math.isFinite(std.fmt.parseFloat(f64, text) catch unreachable)) {
         var digit = e;
         while (digit > 0) {
@@ -295,8 +267,6 @@ pub fn format(number: f64) Value {
     return result;
 }
 
-/// The failure class of an outcome, for tests that assert a class rather than a
-/// value. Shared by the mode test files.
 pub fn diagnosticKind(outcome: Outcome) ?Failure {
     return if (outcome == .diagnostic) outcome.diagnostic.kind else null;
 }

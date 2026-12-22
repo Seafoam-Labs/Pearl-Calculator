@@ -1,4 +1,3 @@
-//! Length. Base unit: metre.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -18,7 +17,7 @@ pub const table = [_]units.Unit{
 };
 
 pub const name = "Length";
-pub const defaults = units.Pair{ .from = 5, .to = 9 }; // km, mi
+pub const defaults = units.Pair{ .from = 5, .to = 9 };
 
 test "length matches the published definitions" {
     const tolerance = 1e-7;
@@ -29,8 +28,6 @@ test "length matches the published definitions" {
     try units.expectUnit(&table, "1 yd", "yd", "ft", 3, tolerance);
     try units.expectUnit(&table, "1 km", "km", "m", 1000, tolerance);
 
-    // The pair the mode opens on, so the indices `defaults` names are the units it
-    // was written for.
     try std.testing.expectEqual(@as(usize, 5), units.index(&table, "km").?);
     try std.testing.expectEqual(@as(usize, 9), units.index(&table, "mi").?);
     try units.expectUnit(&table, "10", "km", "mi", 6.21371192237334, 1e-12);

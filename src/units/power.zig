@@ -1,4 +1,3 @@
-//! Power. Base unit: watt.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -12,7 +11,7 @@ pub const table = [_]units.Unit{
 };
 
 pub const name = "Power";
-pub const defaults = units.Pair{ .from = 1, .to = 3 }; // kw, hp
+pub const defaults = units.Pair{ .from = 1, .to = 3 };
 
 test "power matches the published definitions" {
     const tolerance = 1e-7;

@@ -1,5 +1,3 @@
-//! Data. Base unit: byte. This category keeps both systems, since that is what
-//! people compare: `10 gb to gib`.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -20,7 +18,7 @@ pub const table = [_]units.Unit{
 };
 
 pub const name = "Data";
-pub const defaults = units.Pair{ .from = 4, .to = 9 }; // gb, gib
+pub const defaults = units.Pair{ .from = 4, .to = 9 };
 
 test "data matches the published definitions" {
     const tolerance = 1e-7;
@@ -33,7 +31,6 @@ test "data matches the published definitions" {
     try units.expectUnit(&table, "1 gb", "gb", "mb", 1000, tolerance);
     try units.expectUnit(&table, "1 pb", "pb", "kb", 1e12, tolerance);
 
-    // The two systems are not interchangeable, which is the point of the pair.
     try std.testing.expectEqual(@as(usize, 4), units.index(&table, "gb").?);
     try std.testing.expectEqual(@as(usize, 9), units.index(&table, "gib").?);
     try units.expectUnit(&table, "1", "gb", "gib", @as(f64, 1e9) / @as(f64, 1073741824), 1e-9);

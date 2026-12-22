@@ -1,11 +1,6 @@
-//! Basic mode: the standard calculator grammar — decimal numbers, unary signs,
-//! parentheses, `+ - * / ^` and `mod(a,b)` — over the shared core. No constants and
-//! no named functions, so a name that is not `mod` is `UnknownFunction`. That gate
-//! is the whole mode.
 const std = @import("std");
 const core = @import("core.zig");
 
-/// Basic's gate: only `mod(a,b)` resolves here.
 fn gate(parser: *core.Parser, name: []const u8, depth: usize) core.Failure!f64 {
     if (!std.ascii.eqlIgnoreCase(name, "mod")) return error.UnknownFunction;
     try parser.require('(');
@@ -24,7 +19,6 @@ fn expectValue(input: []const u8, expected: []const u8) !void {
     const result = evaluate(input);
     try std.testing.expect(result == .value);
     try std.testing.expectEqualStrings(expected, result.value.text());
-    // Display stability: re-evaluating the printed value prints the same text.
     const again = evaluate(result.value.text());
     try std.testing.expect(again == .value);
     try std.testing.expectEqualStrings(expected, again.value.text());
@@ -37,8 +31,6 @@ test "exhaustive binary operators over the operand set" {
     for (ops) |op| for (operands) |a_text| for (operands) |b_text| {
         const a = std.fmt.parseFloat(f64, a_text) catch continue;
         const b = std.fmt.parseFloat(f64, b_text) catch continue;
-        // The grammar binds unary below the power, so a negative base needs
-        // parentheses in the source; the harness writes them for `^`.
         const text = if (op == '^' and a_text[0] == '-') try std.fmt.bufPrint(&input, "({s}){c}{s}", .{ a_text, op, b_text }) else try std.fmt.bufPrint(&input, "{s}{c}{s}", .{ a_text, op, b_text });
         const actual = evaluate(text);
         const expected: ?f64 = switch (op) {
@@ -83,7 +75,6 @@ test "exhaustive mod over the operand set" {
         }
         const result = evaluate(text);
         try std.testing.expect(result == .value);
-        // mod keeps the dividend's sign, matching @rem.
         try std.testing.expectApproxEqAbs(@rem(a, b), std.fmt.parseFloat(f64, result.value.text()) catch 0, 1e-9);
     };
 }
@@ -94,7 +85,6 @@ test "exhaustive single-token inputs" {
         try std.testing.expect(result == .value);
         try std.testing.expectApproxEqAbs(std.fmt.parseFloat(f64, input) catch 0, std.fmt.parseFloat(f64, result.value.text()) catch 0, 1e-12);
     }
-    // A bare dot is a number-format error, not a zero.
     try std.testing.expectEqual(error.NumberFormat, evaluate(".").diagnostic.kind);
     try std.testing.expectEqual(error.NumberFormat, evaluate("-.").diagnostic.kind);
     try std.testing.expectEqualStrings("0", evaluate("-0").value.text());
@@ -104,15 +94,15 @@ test "precedence and associativity" {
     try expectValue("12*(3+4)", "84");
     try expectValue("12*3+4", "40");
     try expectValue("2+3*4", "14");
-    try expectValue("2^3^2", "512"); // powers associate right
+    try expectValue("2^3^2", "512");
     try expectValue("2*3^2", "18");
-    try expectValue("-2^2", "-4"); // unary binds below the power
+    try expectValue("-2^2", "-4");
     try expectValue("2^-2", "0.25");
     try expectValue("(-2)^2", "4");
-    try expectValue("8/4/2", "1"); // left-associative
+    try expectValue("8/4/2", "1");
     try expectValue("2-3-4", "-5");
     try expectValue("(-3+5)*2", "4");
-    try expectValue("mod(7,4)+mod(-7,4)", "0"); // 3 + (-3), remainder keeps the dividend's sign
+    try expectValue("mod(7,4)+mod(-7,4)", "0");
     try expectValue("0.1+0.2", "0.3");
     try expectValue("1/3", "0.333333333333333");
 }
@@ -126,7 +116,7 @@ test "display formatting" {
     try expectValue("1e15", "1e15");
     try expectValue("1e308", "1e308");
     try expectValue("1e-320", "1e-320");
-    try expectValue("1e-400", "0"); // underflows to zero
+    try expectValue("1e-400", "0");
     try expectValue("999999999999999.9", "1e15");
     try expectValue("9007199254740993", "9.00719925474099e15");
     try expectValue("-123.456", "-123.456");
@@ -135,8 +125,6 @@ test "display formatting" {
 
 test "every outcome class in basic mode" {
     for ([_][]const u8{ "", " ", "\t" }) |input| try std.testing.expect(evaluate(input) == .incomplete);
-    // Incomplete expressions carry the Incomplete diagnostic with the position
-    // where the parser ran out of input, so the UI can mark the caret.
     for ([_][]const u8{ "5+", "(3", "mod(7", "mod(7,", "1e-", "- ", "1+" }) |input| {
         const result = evaluate(input);
         try std.testing.expect(result == .diagnostic);
@@ -151,14 +139,14 @@ test "every outcome class in basic mode" {
         .{ .input = "(-1)^0.5", .kind = error.Domain },
         .{ .input = "1e308*10", .kind = error.Overflow },
         .{ .input = "1e309", .kind = error.Overflow },
-        .{ .input = "1,234", .kind = error.NumberFormat }, // thousands separators are not inputs
+        .{ .input = "1,234", .kind = error.NumberFormat },
         .{ .input = "$2", .kind = error.NumberFormat },
-        .{ .input = "20%", .kind = error.Syntax }, // percent is not in either grammar
+        .{ .input = "20%", .kind = error.Syntax },
         .{ .input = "1..2", .kind = error.NumberFormat },
-        .{ .input = "2(3)", .kind = error.Syntax }, // no implicit multiplication
-        .{ .input = "1+2junk", .kind = error.Syntax }, // a name where an operator belongs
+        .{ .input = "2(3)", .kind = error.Syntax },
+        .{ .input = "1+2junk", .kind = error.Syntax },
         .{ .input = "mod(1,2,3)", .kind = error.Syntax },
-        .{ .input = "sqrt(4)", .kind = error.UnknownFunction }, // the gate knows only mod
+        .{ .input = "sqrt(4)", .kind = error.UnknownFunction },
         .{ .input = "pi", .kind = error.UnknownFunction },
     };
     for (cases) |case| {
@@ -178,8 +166,6 @@ test "resource limits and bounded input never panic" {
     const depth = opens ++ [_]u8{'1'} ++ closes;
     try std.testing.expectEqual(error.Limit, evaluate(&depth).diagnostic.kind);
 
-    // A 33-deep nesting under one operand stays within the token budget, so
-    // the depth guard is what fires.
     const deep = opens ++ [_]u8{'1'};
     try std.testing.expectEqual(error.Limit, evaluate(&deep).diagnostic.kind);
 

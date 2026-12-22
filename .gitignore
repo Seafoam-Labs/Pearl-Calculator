@@ -9,7 +9,3 @@ zig-pkg/
 # committed here.
 libpearl
 
-# Editors / OS
-.vscode/
-.idea/
-.DS_Store

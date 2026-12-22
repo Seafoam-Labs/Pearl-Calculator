@@ -1,29 +1,8 @@
-//! Programmer mode: integers only, at a word size, with the bitwise operators.
-//!
-//! A result is the raw bit pattern of the word, so arithmetic wraps at the word
-//! boundary rather than failing, which is what a hardware register does and what
-//! Windows' programmer calculator shows. A *literal* that cannot be represented in
-//! the word is an `Overflow` diagnostic, because the input itself is out of range.
-//! Division, mod and power read the word as signed (two's complement), so
-//! `-7 mod 4` keeps the dividend's sign as the other modes do; the shifts are
-//! logical over the bit pattern, and a shift count is never a bit index or
-//! negative. There are no fractional numbers here, so `7.5` is not an input.
-//!
-//! Digits are checked against the base in use: `9` is not a digit in binary, and
-//! `G` is not one in hex. A run of alphanumerics is a number when every character
-//! is a digit in the base, otherwise an operator name: `and` is an operator in hex
-//! even though `a` is a hex digit there, because `n` is not. Operator names
-//! therefore need spaces around them, which is what the operator keys append.
-//!
-//! Display is signed in Dec and unsigned in every other base, which keeps the
-//! display stable: a printed value re-evaluates to the same text.
 const std = @import("std");
 const core = @import("core.zig");
 
 pub const Base = core.Base;
 
-/// The word size the calculator uses. The core accepts any of them, so a size
-/// picker can be added later without changing how results are computed.
 pub const default_word = Word.qword;
 
 pub const Word = enum {
@@ -39,19 +18,15 @@ pub const Word = enum {
             .qword => 64,
         };
     }
-    /// The values representable in the word: 0 to 2^bits - 1.
     pub fn mask(self: Word) u128 {
         return (@as(u128, 1) << self.bits()) - 1;
     }
-    /// Reduce to the word by keeping the low bits. This is the wrap.
     pub fn wrap(self: Word, raw: u128) u128 {
         return raw & self.mask();
     }
     pub fn wrapSigned(self: Word, value: i128) u128 {
         return @as(u128, @bitCast(value)) & self.mask();
     }
-    /// The word read as two's complement. Every value inside the word is small
-    /// enough to cast, so the mirror is just the subtraction of the sign bit.
     pub fn signed(self: Word, raw: u128) i128 {
         const sign_bit = @as(u128, 1) << (self.bits() - 1);
         if (raw >= sign_bit) return @as(i128, @intCast(raw)) - (@as(i128, 1) << self.bits());
@@ -71,11 +46,6 @@ pub fn evaluate(input: []const u8, base: Base, word: Word) core.Outcome {
     return .{ .value = format(raw, base, word) };
 }
 
-// One operator table, so precedence and associativity are decided in one place.
-// Bitwise precedence is the usual C order: `or` and `nor` below `xor` below `and`
-// and `nand`, the shifts above those and below the additive operators. `+ - * / ^`
-// and `mod` keep the precedence the other modes gave them. Everything associates
-// left except `^`, which is power here: programmers write `xor` for that.
 const Op = enum {
     @"or",
     nor,
@@ -125,9 +95,6 @@ const Op = enum {
             .@"and" => word.wrap(left & right),
             .nand => word.wrap(~(left & right)),
             .lsh, .rsh => blk: {
-                // A count is never a bit index, so the word size itself is out of
-                // range rather than a silent zero, and a negative count is a bit
-                // index in the wrong direction.
                 if (right >= word.bits()) return error.Domain;
                 const count: u7 = @intCast(right);
                 break :blk if (self == .lsh) word.wrap(left << count) else word.wrap(left >> count);
@@ -138,8 +105,6 @@ const Op = enum {
             .div => if (y == 0) error.DivisionByZero else word.wrapSigned(@divTrunc(x, y)),
             .mod => if (y == 0) error.DivisionByZero else word.wrapSigned(@rem(x, y)),
             .pow => blk: {
-                // No fractional results in an integer mode, so a negative exponent
-                // is out of range rather than a rounded zero.
                 if (y < 0) return if (x == 0) error.DivisionByZero else error.Domain;
                 var acc: u128 = 1;
                 var value = word.wrap(left);
@@ -192,15 +157,13 @@ const Parser = struct {
                 var raw: u128 = 0;
                 const radix = @as(u128, @backingInt(self.base));
                 for (text) |ch| {
-                    // Check the word at each step, so a long run of digits cannot
-                    // quietly wrap inside the accumulator itself.
                     raw = raw * radix + self.base.digit(ch).?;
                     if (raw > self.word.mask()) return error.Overflow;
                 }
                 self.token = .{ .number = raw };
             } else if (all_letters) {
                 self.token = .{ .name = text };
-            } else return error.NumberFormat; // a mixed run is not a number here
+            } else return error.NumberFormat;
         } else if (std.mem.indexOfScalar(u8, "+-*/^(),", c) != null) {
             self.token = .{ .symbol = c };
         } else return if (c == '$' or c >= 128) error.NumberFormat else error.Syntax;
@@ -225,7 +188,7 @@ const Parser = struct {
     fn run(self: *Parser) core.Failure!u128 {
         try self.next();
         const raw = try self.expression(0, 0);
-        if (self.is(',')) return error.NumberFormat; // thousands separators are not inputs
+        if (self.is(',')) return error.NumberFormat;
         if (self.token != .end) return error.Syntax;
         return raw;
     }
@@ -241,9 +204,6 @@ const Parser = struct {
             .symbol => |c| blk: {
                 if (c == '+' or c == '-') {
                     try self.next();
-                    // Unary binds below the power and above every binary operator,
-                    // so `-2^2` is `-4` as in the other modes, and `-1 and 2`
-                    // applies the sign before the mask.
                     const v = try self.expression(7, depth + 1);
                     break :blk try self.checked(if (c == '-') self.word.wrapSigned(-self.word.signed(v)) else v);
                 }
@@ -261,8 +221,6 @@ const Parser = struct {
                     try self.require(')');
                     break :blk try self.checked(self.word.wrap(~v));
                 }
-                // Programmers may still write the parenthesized form the other
-                // modes use, so `mod(7,4)` resolves here as well as infix `mod`.
                 if (std.ascii.eqlIgnoreCase(name, "mod")) {
                     try self.require('(');
                     const first = try self.expression(0, depth + 1);
@@ -271,8 +229,8 @@ const Parser = struct {
                     try self.require(')');
                     break :blk try self.checked(try Op.mod.apply(first, second, self.word));
                 }
-                if (Op.fromName(name) != null) return error.Syntax; // an operator where an operand belongs
-                return error.UnknownFunction; // no constants or functions in this mode
+                if (Op.fromName(name) != null) return error.Syntax;
+                return error.UnknownFunction;
             },
         };
         while (self.token == .symbol or self.token == .name) {
@@ -290,8 +248,6 @@ const Parser = struct {
     }
 };
 
-// Signed in Dec, unsigned in the other bases. A word is at most 64 binary digits,
-// which fits inside `core.Value`.
 fn format(raw: u128, base: Base, word: Word) core.Value {
     var result: core.Value = .{};
     if (raw == 0) {
@@ -324,8 +280,6 @@ fn format(raw: u128, base: Base, word: Word) core.Value {
     return result;
 }
 
-// The helpers mirror the f64 modes' test style: one path for outcomes, one for the display-stability
-// guarantee that a printed value prints the same text again.
 fn expectProg(input: []const u8, expected: []const u8, base: Base, word: Word) !void {
     const result = evaluate(input, base, word);
     try std.testing.expect(result == .value);
@@ -342,8 +296,6 @@ fn expectKind(input: []const u8, base: Base, word: Word, expected: core.Failure)
     try std.testing.expect(result.diagnostic.position <= input.len);
 }
 
-// Expected results come from the operand values, not from `Op`, so this is an
-// oracle rather than the implementation checking itself.
 test "exhaustive bitwise operators over the operand set" {
     const operands = [_]u128{ 0, 1, 2, 3, 5, 7, 8, 15, 16, 31, 64, 85, 128, 170, 204, 255, 273, 512, 4096, 65535, 1000000007, 9223372036854775807, 9223372036854775808, 18446744073709551615 };
     const names = [_][]const u8{ "or", "nor", "xor", "and", "nand", "lsh", "rsh" };
@@ -382,26 +334,19 @@ test "exhaustive bitwise operators over the operand set" {
 }
 
 test "bitwise operators at every word size" {
-    // The same expression at four word sizes: the wrap point is what changes.
-    // Infix form, since a run of numbers with no operator between them is not an
-    // expression.
     try expectProg("FF and FF", "FF", .hex, .qword);
     try expectProg("FF and FF", "FF", .hex, .byte);
     try expectProg("1FF and FF", "FF", .hex, .word);
-    try expectProg("F0 and FF", "F0", .hex, .byte); // a byte-wide AND keeps the byte
+    try expectProg("F0 and FF", "F0", .hex, .byte);
     try expectProg("80 rsh 1", "40", .hex, .byte);
-    try expectProg("80 lsh 1", "0", .hex, .byte); // the shift pushes the bit past the word
+    try expectProg("80 lsh 1", "0", .hex, .byte);
     try expectProg("80 lsh 1", "100", .hex, .word);
-    // Counts are written in the base being read, so `F` here is fifteen.
     try expectProg("1 lsh F", "8000", .hex, .word);
     try expectProg("1 lsh 1F", "80000000", .hex, .dword);
     try expectProg("1 lsh 3F", "8000000000000000", .hex, .qword);
-    // A literal beyond the word is out of range at every size.
     try expectKind("1FF", .hex, .byte, error.Overflow);
     try expectKind("10000", .hex, .word, error.Overflow);
     try expectKind("100000000", .hex, .dword, error.Overflow);
-    // A count at or past the word size is out of range at every size, as is a
-    // negative one.
     for ([_][]const u8{ "1 lsh 8", "1 rsh 8", "0 lsh 8", "1 lsh -1" }) |text| try expectKind(text, .hex, .byte, error.Domain);
     try expectKind("1 lsh 16", .hex, .word, error.Domain);
     try expectKind("1 lsh 32", .hex, .dword, error.Domain);
@@ -409,7 +354,7 @@ test "bitwise operators at every word size" {
 }
 
 test "arithmetic wraps at the word, but a literal beyond the word does not" {
-    try expectProg("FF+1", "0", .hex, .byte); // the whole word plus one wraps
+    try expectProg("FF+1", "0", .hex, .byte);
     try expectProg("1FF", "1FF", .hex, .word);
     try expectProg("FFFF+1", "0", .hex, .word);
     try expectProg("FFFFFFFF+1", "0", .hex, .dword);
@@ -420,113 +365,99 @@ test "arithmetic wraps at the word, but a literal beyond the word does not" {
     try expectKind("10000000000000000", .hex, .qword, error.Overflow);
     try expectProg("0-1", "FF", .hex, .byte);
     try expectProg("0-1", "FFFFFFFFFFFFFFFF", .hex, .qword);
-    try expectProg("0-8000000000000000", "8000000000000000", .hex, .qword); // -2^63 is its own mirror
-    try expectProg("80*2", "0", .hex, .byte); // 128*2 wraps back into the word
+    try expectProg("0-8000000000000000", "8000000000000000", .hex, .qword);
+    try expectProg("80*2", "0", .hex, .byte);
     try expectProg("7F*2", "FE", .hex, .byte);
-    // `^` stays power, so a programmer writes `xor` for the exclusive or.
-    try expectProg("2^10", "10000", .hex, .qword); // `10` is sixteen in hex
+    try expectProg("2^10", "10000", .hex, .qword);
     try expectProg("2^64", "0", .hex, .qword);
-    try expectProg("FF^2", "FE01", .hex, .qword); // 255 squared is 65025
+    try expectProg("FF^2", "FE01", .hex, .qword);
 }
 
 test "integer division, mod and power read the word as signed" {
     try expectProg("7/2", "3", .dec, .qword);
     try expectProg("-7/2", "-3", .dec, .qword);
-    try expectProg("-1/2", "0", .dec, .qword); // truncation toward zero
+    try expectProg("-1/2", "0", .dec, .qword);
     try expectProg("7/2", "3", .dec, .byte);
     try expectProg("-128/2", "-64", .dec, .byte);
     try expectProg("mod(7,4)", "3", .dec, .qword);
-    try expectProg("mod(-7,4)", "-3", .dec, .qword); // keeps the dividend's sign
+    try expectProg("mod(-7,4)", "-3", .dec, .qword);
     try expectProg("-7 mod 4", "-3", .dec, .qword);
     try expectProg("1 mod 1", "0", .dec, .qword);
     try expectKind("1/0", .dec, .qword, error.DivisionByZero);
     try expectKind("mod(1,0)", .dec, .qword, error.DivisionByZero);
-    try expectKind("2^-1", .dec, .qword, error.Domain); // no fractional results here
+    try expectKind("2^-1", .dec, .qword, error.Domain);
     try expectKind("0^-1", .dec, .qword, error.DivisionByZero);
-    try expectProg("2^3^2", "200", .hex, .qword); // 512, powers associate right
-    try expectProg("(2^63)", "-9223372036854775808", .dec, .qword); // 2^63 sits on the sign bit
+    try expectProg("2^3^2", "200", .hex, .qword);
+    try expectProg("(2^63)", "-9223372036854775808", .dec, .qword);
     try expectProg("12*7", "84", .dec, .qword);
-    try expectProg("10/2", "8", .hex, .qword); // `10` is sixteen in hex
-    try expectProg("A0/3", "35", .hex, .qword); // 160/3 = 53
-    try expectProg("10/2", "5", .dec, .qword); // the same digits mean ten in Dec
+    try expectProg("10/2", "8", .hex, .qword);
+    try expectProg("A0/3", "35", .hex, .qword);
+    try expectProg("10/2", "5", .dec, .qword);
 }
 
 test "digits are checked against the base in use" {
-    // The same text is a number in one base and an invalid number in another.
-    try expectProg("1001", "1001", .bin, .qword); // nine, written in binary
-    try expectProg("11", "11", .bin, .qword); // three
-    try expectProg("1010", "1010", .bin, .qword); // ten
+    try expectProg("1001", "1001", .bin, .qword);
+    try expectProg("11", "11", .bin, .qword);
+    try expectProg("1010", "1010", .bin, .qword);
     try expectKind("9", .oct, .byte, error.NumberFormat);
     try expectKind("8", .oct, .byte, error.NumberFormat);
     try expectKind("2", .bin, .byte, error.NumberFormat);
-    // A run that starts with a letter is a name, so `G` in hex reads as a name
-    // and is unknown; a run that starts with a digit must be digits only, so the
-    // same rule applies to mixed runs.
-    try expectKind("G", .hex, .byte, error.UnknownFunction); // not a hex digit, so a name
-    try expectKind("1F", .dec, .byte, error.NumberFormat); // mixed digits and letters
+    try expectKind("G", .hex, .byte, error.UnknownFunction);
+    try expectKind("1F", .dec, .byte, error.NumberFormat);
     try expectKind("A1", .dec, .byte, error.NumberFormat);
-    try expectProg("1F", "1F", .hex, .byte); // 31
-    // Operator names win over digits, so `and` is an operator in hex even though
-    // `a` is a hex digit there.
-    try expectProg("a and b", "A", .hex, .qword); // 10 & 11 = 10
-    try expectProg("A AND B", "A", .hex, .qword); // names are case-insensitive
-    try expectProg("A OR B", "B", .hex, .qword); // 10 | 11 = 11
-    // In Dec, `a` is not a digit at all, so the same expression is names.
+    try expectProg("1F", "1F", .hex, .byte);
+    try expectProg("a and b", "A", .hex, .qword);
+    try expectProg("A AND B", "A", .hex, .qword);
+    try expectProg("A OR B", "B", .hex, .qword);
     try expectKind("a", .dec, .qword, error.UnknownFunction);
     try expectKind("and 2", .dec, .qword, error.Syntax);
-    // No fractional numbers in an integer mode.
     try expectKind("7.", .hex, .qword, error.Syntax);
     try expectKind(".", .hex, .qword, error.Syntax);
     try expectKind("7.5", .hex, .qword, error.Syntax);
     try expectProg("F", "F", .hex, .byte);
     try expectProg("0", "0", .bin, .byte);
-    try expectProg("10", "10", .bin, .qword); // `10` is two, and prints as two
+    try expectProg("10", "10", .bin, .qword);
 }
 
 test "display is signed in Dec and unsigned in the other bases" {
-    // The same bits, read as signed in Dec. The input is written in the base the
-    // display uses, so each line is read and printed in one numeral system.
-    try expectProg("127", "127", .dec, .byte); // 127 stays positive in a byte
-    try expectProg("255", "-1", .dec, .byte); // the whole word, read as signed
-    try expectProg("128", "-128", .dec, .byte); // 128 is the sign bit
+    try expectProg("127", "127", .dec, .byte);
+    try expectProg("255", "-1", .dec, .byte);
+    try expectProg("128", "-128", .dec, .byte);
     try expectProg("32768", "-32768", .dec, .word);
-    try expectProg("65535", "-1", .dec, .word); // 65535 is the whole word
+    try expectProg("65535", "-1", .dec, .word);
     try expectProg("2147483647", "2147483647", .dec, .dword);
     try expectProg("4294967295", "-1", .dec, .dword);
     try expectProg("9223372036854775808", "-9223372036854775808", .dec, .qword);
     try expectProg("18446744073709551615", "-1", .dec, .qword);
     try expectProg("0", "0", .dec, .qword);
-    // The same value in the other bases is the unsigned bit pattern.
     try expectProg("80", "80", .hex, .byte);
     try expectProg("FF", "FF", .hex, .qword);
     try expectProg("8000000000000000", "8000000000000000", .hex, .qword);
-    try expectProg("377", "377", .oct, .qword); // 255
-    try expectProg("1010", "1010", .bin, .qword); // ten
+    try expectProg("377", "377", .oct, .qword);
+    try expectProg("1010", "1010", .bin, .qword);
     try expectProg("-1", "1111111111111111111111111111111111111111111111111111111111111111", .bin, .qword);
-    try expectProg("-1", "1777777777777777777777", .oct, .qword); // 2^64 - 1
-    // Cross-base: the same bits read as signed in Dec. The input must be written
-    // in Dec for it to be read as a number there, since `FF` is a mixed run.
+    try expectProg("-1", "1777777777777777777777", .oct, .qword);
     try std.testing.expectEqualStrings("-1", evaluate("255", .dec, .byte).value.text());
-    try expectProg("-1", "-1", .dec, .qword); // in Dec the display is signed, so the pattern stays signed
+    try expectProg("-1", "-1", .dec, .qword);
 }
 
 test "precedence follows the usual bitwise order" {
-    try expectProg("1 + 2 and 3", "3", .hex, .byte); // additive binds above and
-    try expectProg("1 or 2 and 3", "3", .hex, .byte); // and binds above or
-    try expectProg("1 lsh 2 and 3", "0", .hex, .byte); // 4 & 3
-    try expectProg("1 + 2 lsh 3", "18", .hex, .byte); // (1+2) << 3 = 24
-    try expectProg("-1 and 2", "2", .hex, .byte); // the sign applies before the mask
+    try expectProg("1 + 2 and 3", "3", .hex, .byte);
+    try expectProg("1 or 2 and 3", "3", .hex, .byte);
+    try expectProg("1 lsh 2 and 3", "0", .hex, .byte);
+    try expectProg("1 + 2 lsh 3", "18", .hex, .byte);
+    try expectProg("-1 and 2", "2", .hex, .byte);
     try expectProg("not(0)", "FF", .hex, .byte);
     try expectProg("not(1)", "FE", .hex, .byte);
     try expectProg("0 nand 0", "FF", .hex, .byte);
     try expectProg("1 nand 2", "FF", .hex, .byte);
-    try expectProg("1 nor 2", "FC", .hex, .byte); // ~3 inside a byte
+    try expectProg("1 nor 2", "FC", .hex, .byte);
     try expectProg("(1 or 2) and 3", "3", .hex, .byte);
-    try expectProg("2^10 mod 5", "1", .hex, .qword); // power binds above mod
+    try expectProg("2^10 mod 5", "1", .hex, .qword);
     try expectProg("mod(2^3, 5)", "3", .hex, .qword);
-    try expectProg("1 or 2 or 4", "7", .hex, .byte); // left-associative chains
+    try expectProg("1 or 2 or 4", "7", .hex, .byte);
     try expectProg("6 xor 3 xor 3", "6", .hex, .byte);
-    try expectProg("1 lsh 1 + 1", "4", .hex, .byte); // 1 << (1+1)
+    try expectProg("1 lsh 1 + 1", "4", .hex, .byte);
 }
 
 test "outcome classes in programmer mode" {
@@ -538,20 +469,19 @@ test "outcome classes in programmer mode" {
         try std.testing.expect(result.diagnostic.position <= input.len);
     }
     const cases = [_]struct { input: []const u8, kind: core.Failure }{
-        .{ .input = "5 junk", .kind = error.Syntax }, // a name where an operator belongs
-        .{ .input = "junk", .kind = error.UnknownFunction }, // a name where an operand belongs
-        .{ .input = "and 2", .kind = error.Syntax }, // an operator where an operand belongs
-        .{ .input = "2(3)", .kind = error.Syntax }, // no implicit multiplication
-        .{ .input = "20%", .kind = error.Syntax }, // percent is not in any grammar
+        .{ .input = "5 junk", .kind = error.Syntax },
+        .{ .input = "junk", .kind = error.UnknownFunction },
+        .{ .input = "and 2", .kind = error.Syntax },
+        .{ .input = "2(3)", .kind = error.Syntax },
+        .{ .input = "20%", .kind = error.Syntax },
         .{ .input = "1,234", .kind = error.NumberFormat },
         .{ .input = "$2", .kind = error.NumberFormat },
-        .{ .input = "sqrt(4)", .kind = error.UnknownFunction }, // no functions in this mode
-        .{ .input = "pi", .kind = error.UnknownFunction }, // no constants here either
+        .{ .input = "sqrt(4)", .kind = error.UnknownFunction },
+        .{ .input = "pi", .kind = error.UnknownFunction },
     };
     for (cases) |case| try expectKind(case.input, .hex, .qword, case.kind);
-    // `1e` is digits in hex, not an exponent; there are no exponents here.
     try expectProg("1E", "1E", .hex, .qword);
-    try expectProg("1e", "1E", .hex, .qword); // case-insensitive digits
+    try expectProg("1e", "1E", .hex, .qword);
 }
 
 test "programmer resource limits match the other modes" {

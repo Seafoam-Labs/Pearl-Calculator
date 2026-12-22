@@ -1,4 +1,3 @@
-//! Pressure. Base unit: pascal.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -15,7 +14,7 @@ pub const table = [_]units.Unit{
 };
 
 pub const name = "Pressure";
-pub const defaults = units.Pair{ .from = 5, .to = 7 }; // atm, psi
+pub const defaults = units.Pair{ .from = 5, .to = 7 };
 
 test "pressure matches the published definitions" {
     const tolerance = 1e-7;

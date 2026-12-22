@@ -1,4 +1,3 @@
-//! Volume. Base unit: cubic metre.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -10,14 +9,14 @@ pub const table = [_]units.Unit{
     units.scaled("cup", 0.0002365882365),
     units.scaled("qt", 0.000946352946),
     units.scaled("gal", 0.00378541178),
-    units.scaled("in3", 1.6387064e-5), // 254^3 cm^3, not the published rounded 1.6387061e-5
+    units.scaled("in3", 1.6387064e-5),
     units.scaled("ft3", 0.028316846592),
-    units.scaled("yd3", 0.764554857984), // exactly 27 ft3
+    units.scaled("yd3", 0.764554857984),
     units.scaled("m3", 1),
 };
 
 pub const name = "Volume";
-pub const defaults = units.Pair{ .from = 2, .to = 5 }; // l, gal
+pub const defaults = units.Pair{ .from = 2, .to = 5 };
 
 test "volume matches the published definitions" {
     const tolerance = 1e-7;

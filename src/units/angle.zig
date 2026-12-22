@@ -1,4 +1,3 @@
-//! Angle. Base unit: radian.
 
 const std = @import("std");
 const units = @import("unit.zig");
@@ -13,7 +12,7 @@ pub const table = [_]units.Unit{
 };
 
 pub const name = "Angle";
-pub const defaults = units.Pair{ .from = 1, .to = 0 }; // deg, rad
+pub const defaults = units.Pair{ .from = 1, .to = 0 };
 
 test "angle matches the published definitions" {
     const tolerance = 1e-7;
