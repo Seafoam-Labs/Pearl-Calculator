@@ -1,5 +1,5 @@
 const std = @import("std");
-const pearl = @import("pearl_pure.zig");
+
 const glib = @import("glib2");
 const decode = @import("appearance/decode.zig");
 const monitor = @import("appearance/monitor.zig");
@@ -108,16 +108,16 @@ const light_palette_json = "{\"surface\":\"#f8f9ff\",\"low\":\"#f2f3f9\",\"conta
 
 // Leak-parsed to match decode.read: Snapshot string fields alias `alloc`, so
 // these tests run on arenas that outlive the snapshot.
-fn readSnapshot(alloc: std.mem.Allocator, text: []const u8) ?pearl.appearance.Snapshot {
-    pearl.util.boundedJson(text, read_limit, max_depth) catch return null;
+fn readSnapshot(alloc: std.mem.Allocator, text: []const u8) ?decode.Snapshot {
+    decode.boundedJson(text, read_limit, max_depth) catch return null;
     const dom = std.json.parseFromSliceLeaky(std.json.Value, alloc, text, .{ .ignore_unknown_fields = true }) catch return null;
-    return pearl.appearance.Snapshot.read(alloc, dom) catch null;
+    return decode.Snapshot.read(alloc, dom) catch null;
 }
 
-fn strictRead(alloc: std.mem.Allocator, text: []const u8) anyerror!pearl.appearance.Snapshot {
-    try pearl.util.boundedJson(text, read_limit, max_depth);
+fn strictRead(alloc: std.mem.Allocator, text: []const u8) anyerror!decode.Snapshot {
+    try decode.boundedJson(text, read_limit, max_depth);
     const dom = try std.json.parseFromSliceLeaky(std.json.Value, alloc, text, .{ .ignore_unknown_fields = true });
-    return pearl.appearance.Snapshot.read(alloc, dom);
+    return decode.Snapshot.read(alloc, dom);
 }
 
 fn watchFired(context: *anyopaque) callconv(.c) void {
@@ -147,14 +147,14 @@ test "the app follows the user theme from Pearl's real files and reacts live to 
     // Pearl writes the settings document shape; the committed claim is the nested theme object.
     const settings_json = "{\"version\":1,\"theme\":{\"mode\":\"dynamic\",\"variant\":\"light\",\"scheme\":\"tonal_spot\",\"source\":\"wallpaper\",\"seed\":\"#6750a4\"}}";
     if (glib.fileSetContents(prefs, settings_json, settings_json.len, null) == 0) return error.TestUnexpectedResult;
-    try std.testing.expectEqual(pearl.selection.Variant.light, decode.snapshotFrom(alloc, p).variant);
+    try std.testing.expectEqual(decode.Variant.light, decode.snapshotFrom(alloc, p).variant);
 
     // A minimal publication takes precedence for the palette; the committed claim
     // carries the variant when the publication has none.
     const published_json = "{\"version\":1,\"palette\":" ++ palette_json ++ "}";
     if (glib.fileSetContents(publication, published_json, published_json.len, null) == 0) return error.TestUnexpectedResult;
     const combined = decode.snapshotFrom(alloc, p);
-    try std.testing.expectEqual(pearl.selection.Variant.light, combined.variant);
+    try std.testing.expectEqual(decode.Variant.light, combined.variant);
     try std.testing.expectEqualStrings("#141218", combined.palette.surface);
 
     // Live reaction: a change to the watched file fires the handler, like appearanceChanged.
@@ -177,7 +177,7 @@ test "the app follows the user theme from Pearl's real files and reacts live to 
 
     // What refreshAppearance does on the event: re-read and re-apply the user's choice.
     const refreshed = decode.snapshotFrom(alloc, p);
-    try std.testing.expectEqual(pearl.selection.Variant.light, refreshed.variant);
+    try std.testing.expectEqual(decode.Variant.light, refreshed.variant);
     try std.testing.expectEqualStrings("#f8f9ff", refreshed.palette.surface);
 }
 
@@ -188,20 +188,20 @@ test "Pearl's real file shapes decode through libpearl's wire types" {
 
     // Settings document shape: the committed claim is the nested theme object.
     const settings = decode.settingsFromText(alloc, "{\"version\":1,\"theme\":{\"mode\":\"dynamic\",\"variant\":\"light\",\"scheme\":\"tonal_spot\",\"source\":\"wallpaper\",\"seed\":\"#6750a4\"},\"font\":\"Inter\",\"font_size\":15,\"density\":\"normal\",\"reduced_motion\":false}") orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(pearl.selection.Variant.light, settings.variant);
-    try std.testing.expectEqual(pearl.selection.Mode.dynamic, settings.mode);
+    try std.testing.expectEqual(decode.Variant.light, settings.variant);
+    try std.testing.expectEqual(decode.Mode.dynamic, settings.mode);
     try std.testing.expectEqualStrings("Inter", settings.font);
     try std.testing.expectEqual(@as(u8, 15), settings.font_size);
 
     // Minimal publication shape: palette only, variant absent.
     const minimal = decode.publicationFromText(alloc, "{\"version\":1,\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(null, minimal.variant);
-    try pearl.theme.validate(minimal.palette);
+    try decode.validatePalette(minimal.palette);
     try std.testing.expectEqualStrings("#f8f9ff", minimal.palette.surface);
 
     // A publication that carries an explicit variant is honored as-is.
     const explicit = decode.publicationFromText(alloc, "{\"version\":1,\"variant\":\"dark\",\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(pearl.selection.Variant.dark, explicit.variant orelse pearl.selection.Variant.light);
+    try std.testing.expectEqual(decode.Variant.dark, explicit.variant orelse decode.Variant.light);
 
     // Full-shape Snapshot documents still take the strict contract path.
     const full = decode.settingsFromText(alloc, "{\"revision\":\"9\",\"mode\":\"dynamic\",\"variant\":\"light\",\"gtk_name\":\"\",\"font\":\"\",\"font_size\":14,\"density\":\"normal\",\"reduced_motion\":false,\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
@@ -222,7 +222,7 @@ test "density and style tokens from Pearl apply through libpearl's conventions" 
     try std.testing.expectEqualStrings("pearl-compact", std.mem.span(decode.densityClass(.compact) orelse return error.TestUnexpectedResult));
     try std.testing.expectEqual(null, decode.densityClass(.normal));
     const settings = decode.settingsFromText(alloc, "{\"version\":1,\"theme\":{\"variant\":\"light\"},\"density\":\"compact\"}") orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(pearl.selection.Density.compact, settings.density);
+    try std.testing.expectEqual(decode.Density.compact, settings.density);
 
     // Bounded tokens render only libpearl's grammar, scoped to the live variant.
     const tokens = try strictRead(alloc, "{\"revision\":\"1\",\"mode\":\"static\",\"variant\":\"light\",\"gtk_name\":\"\",\"font\":\"\",\"font_size\":14,\"density\":\"normal\",\"reduced_motion\":false,\"palette\":" ++ light_palette_json ++ ",\"style_tokens\":{\"card_radius\":12,\"motion_ms\":200}}");
@@ -241,13 +241,13 @@ test "density and style tokens from Pearl apply through libpearl's conventions" 
     try std.testing.expectEqual(null, decode.tokensSheet(alloc, no_tokens));
 }
 
-fn fontSheet(alloc: std.mem.Allocator, snapshot: pearl.appearance.Snapshot) ![:0]const u8 {
-    try pearl.theme.validate(snapshot.palette);
+fn fontSheet(alloc: std.mem.Allocator, snapshot: decode.Snapshot) ![:0]const u8 {
+    try decode.validatePalette(snapshot.palette);
     const current = switch (snapshot.variant) {
         .dark => "pearl-dark",
         .light => "pearl-light",
     };
-    const base = try pearl.theme.scopedCss(alloc, "", current, snapshot.palette);
+    const base = try decode.scopedCss(alloc, "", current, snapshot.palette);
     if (snapshot.font.len == 0) return base;
     const quoted = try std.json.Stringify.valueAlloc(alloc, snapshot.font, .{});
     if (snapshot.reduced_motion) return std.fmt.allocPrintSentinel(alloc, "{s}\n.{s} * {{ font-family: {s}; font-size: {d}px; transition-duration: 0ms; animation-duration: 0ms; }}", .{ base, current, quoted, snapshot.font_size }, 0);
@@ -260,7 +260,7 @@ test "the committed snapshot decodes through libpearl's pure contract" {
     const alloc = arena.allocator();
     const snapshot = try strictRead(alloc, "{\"revision\":\"4\",\"mode\":\"dynamic\",\"variant\":\"dark\",\"gtk_name\":\"\",\"font\":\"Inter\",\"font_size\":16,\"density\":\"normal\",\"reduced_motion\":true,\"palette\":" ++ palette_json ++ "}");
     try std.testing.expectEqual(@as(u64, 4), snapshot.revision);
-    try std.testing.expectEqual(pearl.selection.Variant.dark, snapshot.variant);
+    try std.testing.expectEqual(decode.Variant.dark, snapshot.variant);
     try std.testing.expectEqualStrings("Inter", snapshot.font);
     try std.testing.expectEqual(@as(u8, 16), snapshot.font_size);
     try std.testing.expect(snapshot.reduced_motion);
@@ -293,21 +293,21 @@ test "the resolved sheet follows the snapshot palette and font without leftovers
     try std.testing.expect(std.mem.indexOf(u8, motion, ".pearl-dark") != null);
     try std.testing.expect(std.mem.indexOf(u8, motion, "animation-duration: 0ms") != null);
 
-    try std.testing.expect(std.mem.indexOf(u8, css, pearl.theme.dark.surface) != null);
-    try std.testing.expectEqualStrings("#141218", pearl.theme.dark.surface);
-    try std.testing.expectEqualStrings("#fdf7ff", pearl.theme.light.surface);
+    try std.testing.expect(std.mem.indexOf(u8, css, decode.dark_palette.surface) != null);
+    try std.testing.expectEqualStrings("#141218", decode.dark_palette.surface);
+    try std.testing.expectEqualStrings("#fdf7ff", decode.light_palette.surface);
 }
 
 test "a palette is rejected when it fails libpearl's contrast contract" {
     const alloc = std.testing.allocator;
-    try pearl.theme.validate(pearl.theme.dark);
-    try pearl.theme.validate(pearl.theme.light);
-    var bad: pearl.theme.Palette = pearl.theme.dark;
+    try decode.validatePalette(decode.dark_palette);
+    try decode.validatePalette(decode.light_palette);
+    var bad: decode.Palette = decode.dark_palette;
     @field(bad, "text") = "#141218";
-    try std.testing.expectError(error.InsufficientContrast, pearl.theme.validate(bad));
-    var broken: pearl.theme.Palette = pearl.theme.dark;
+    try std.testing.expectError(error.InsufficientContrast, decode.validatePalette(bad));
+    var broken: decode.Palette = decode.dark_palette;
     @field(broken, "outline") = "notahex";
-    try std.testing.expectError(error.InvalidPalette, pearl.theme.validate(broken));
+    try std.testing.expectError(error.InvalidPalette, decode.validatePalette(broken));
     _ = alloc;
 }
 test "the mode files share the core types and limits" {

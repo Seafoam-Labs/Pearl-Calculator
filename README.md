@@ -10,9 +10,8 @@ everyday conversions, so the mode in use is always visible.
 ## Build and run
 
 Use Zig 0.17.1, `pkg-config`, a C toolchain, GTK **4.16+**, and the installed
-`libpearl-1` shared library. The
-build stages its desktop entry, icon, and AppStream metadata under
-`zig-out/share/`.
+`libpearl-1` shared library. The build stages its desktop entry, icon, and AppStream
+metadata under `zig-out/share/`.
 
 ```sh
 zig build -Doptimize=safe
@@ -25,8 +24,8 @@ stage elsewhere. `zig build test` runs headless: the test module covers the
 pure contracts only, so no display is needed.
 
 The calculator links the installed `libpearl-1` shared library directly; no
-libpearl checkout, symlink, or Zig package ref is required. The pure appearance
-types and parsers used by the UI are included locally under `src/pearl_pure/`.
+libpearl checkout, symlink, or Zig package ref is required. Appearance parsing and
+palette handling are implemented by the calculator itself in `src/appearance/decode.zig`.
 
 ## Namespace
 
@@ -257,9 +256,8 @@ file monitor and the committed read happens once at startup.
 | `src/modes/units/unit.zig` | Shared unit shape, conversion formula (affine or proportional), grammar, and the ground-truth test helper |
 | `src/modes/units/<category>.zig` | One file per category: its table, display name, default pair, and its own ground-truth tests |
 | `src/security.zig` | Input-surface tests: refused bytes, closed name resolution, buffer bounds |
-| `src/appearance/decode.zig` | Local pure appearance contract: bounded parse of Pearl's published and committed documents, resolution order, scope, density class, token sheet, config paths, and its tests |
+| `src/appearance/decode.zig` | Calculator-owned appearance parsing, palette handling, resolution order, scope, density class, token sheet, config paths, and its tests |
 | `src/pearl.zig` | Minimal facade over the installed libpearl-1 shared library |
-| `src/pearl_pure.zig` and `src/pearl_pure/` | Local pure appearance types, parsing, and style-token support |
 | `src/appearance/gtk.zig` | The startup-only GTK settings fallback: preferred-dark flag and font name |
 | `src/appearance/monitor.zig` | The live file watch on Pearl's committed and published files, including atomic writes |
 | `src/tests.zig` | Aggregated contracts, including the end-to-end history test |

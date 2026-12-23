@@ -65,7 +65,7 @@ const swap_glyph = "\u{21c4}";
 
 const App = struct {
     app: *gtk.Application,
-    snapshot: pearl.appearance.Snapshot = .{},
+    snapshot: decode.Snapshot = .{},
     watch: monitor.Watch = .{},
     appearance_arena: std.heap.ArenaAllocator = .init(a),
     font_provider: *gtk.CssProvider = undefined,
@@ -561,7 +561,7 @@ const App = struct {
         return self.history_host.?;
     }
 
-    fn applyTheme(self: *App, snap: pearl.appearance.Snapshot) void {
+    fn applyTheme(self: *App, snap: decode.Snapshot) void {
         self.style.setPalette(decode.scope(snap.variant), snap.palette);
         self.style.refresh();
         if (self.window) |window| {
@@ -577,7 +577,7 @@ const App = struct {
     fn refreshAppearance(self: *App) void {
         const alloc = self.appearance_arena.allocator();
         const snapshot = decode.snapshot(alloc);
-        pearl.theme.validate(snapshot.palette) catch |err| {
+        decode.validatePalette(snapshot.palette) catch |err| {
             log.warn("event=appearance-rejected error={s}", .{@errorName(err)});
             return;
         };
@@ -589,7 +589,7 @@ const App = struct {
     fn applyFont(self: *App) void {
         const alloc = self.arena.allocator();
         const current = decode.scope(self.snapshot.variant);
-        const base = pearl.theme.scopedCss(alloc, "", current, self.snapshot.palette) catch return;
+        const base = decode.scopedCss(alloc, "", current, self.snapshot.palette) catch return;
         var css: [:0]const u8 = base;
         const font = if (self.snapshot.font.len > 0) self.snapshot.font else (fallback.gtkFont() orelse "");
         if (font.len > 0) {

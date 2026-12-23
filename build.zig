@@ -28,13 +28,8 @@ pub fn build(b: *std.Build) void {
     run_cmd.addPassthruArgs();
     run_step.dependOn(&run_cmd.step);
 
-    const test_strings = b.createModule(.{
-        .root_source_file = b.path("src/pearl_pure/testing.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
     const test_module = createModule(b, b.path("src/tests.zig"), target, optimize, gobject_dep);
-    test_module.addImport("test_strings", test_strings);
+
     const tests = b.addTest(.{ .root_module = test_module });
     const test_step = b.step("test", "Test arithmetic outcomes, session history, and the appearance contract");
     test_step.dependOn(&b.addRunArtifact(tests).step);
