@@ -449,8 +449,8 @@ const App = struct {
         w.name(from_dropdown.as(gtk.Widget), "From unit");
         w.name(to_dropdown.as(gtk.Widget), "To unit");
         for ([_]*gtk.DropDown{ from_dropdown, to_dropdown }) |dropdown| {
-            dropdown.as(gtk.Widget).setHexpand(1);
-            dropdown.as(gtk.Widget).setHalign(.fill);
+            // Content-width like the category select; both models hold the same category's
+            // names, so the two selects end up the same width and the strip reads even.
             dropdown.as(gtk.Widget).addCssClass("pearl-select");
         }
         self.unit_from = from_dropdown;
@@ -490,7 +490,9 @@ const App = struct {
         const selects = w.row(0);
         const selects_widget = selects.as(gtk.Widget);
         selects_widget.addCssClass("linked");
-        selects_widget.setHexpand(1);
+        // Centered content-width strip instead of filling the card, so it is only as long
+        // as the two names it shows.
+        selects_widget.setHalign(.center);
         w.name(selects_widget, "Units");
 
         const swap = w.wrappingButton(swap_glyph);
