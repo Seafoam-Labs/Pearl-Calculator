@@ -23,13 +23,12 @@ const Key = struct { app: *App, action: Action, token: [:0]const u8 = "" };
 const DigitKey = struct { button: *gtk.Button, c: u8 };
 
 const min_window_width: c_int = layout.min_window_width;
-const min_window_height: c_int = 480;
-const titlebar_buffer: c_int = 12;
+const min_window_height: c_int = layout.min_window_height;
+const titlebar_buffer: c_int = layout.titlebar_buffer;
 const body_margin: c_int = layout.body_margin;
 const body_spacing: c_int = layout.body_spacing;
-
 const history_panel_width: c_int = layout.history_panel_width;
-const history_panel_height: c_int = 240;
+const history_panel_height: c_int = layout.history_panel_height;
 const history_icon_symbol = "preferences-system-time-symbolic";
 
 const units_icon_symbol = "object-flip-horizontal-symbolic";
@@ -43,7 +42,6 @@ const swap_glyph = "\u{21c4}";
 
 const App = struct {
     app: *gtk.Application,
-    variant: pearl.selection.Variant = .dark,
     snapshot: pearl.appearance.Snapshot = .{},
     watch: appearance.Watch = .{},
     appearance_arena: std.heap.ArenaAllocator = .init(a),
@@ -63,10 +61,10 @@ const App = struct {
     records: history.History,
     mode: core.Mode = .basic,
     base: core.Base = .hex,
-    dropdown: *gtk.DropDown = undefined,
-    basic_grid: ?(*gtk.Grid) = null,
-    sci_grid: ?(*gtk.Grid) = null,
-    prog_grid: ?(*gtk.Grid) = null,
+    dropdown: ?(*gtk.DropDown) = null,
+    basic_grid: ?(*gtk.Widget) = null,
+    sci_grid: ?(*gtk.Widget) = null,
+    prog_grid: ?(*gtk.Widget) = null,
     digit_keys: std.ArrayListUnmanaged(DigitKey) = .empty,
     base_dropdown: ?(*gtk.DropDown) = null,
     category: units.Category = .length,
@@ -166,14 +164,10 @@ const App = struct {
         };
         switch (outcome) {
             .incomplete => self.setStatus(""),
-            .diagnostic => |d| {
-                var buf: [128]u8 = undefined;
-                const msg = std.fmt.bufPrint(&buf, "{s} at position {d}", .{ failureText(d.kind), d.position + 1 }) catch failureText(d.kind);
-                self.setStatus(msg);
-            },
+            .diagnostic => |d| self.setStatus(diagnosticText(d)),
             .value => |value| {
                 const shown = value.text();
-                const last = if (self.records.len() > 0) self.records.view()[self.records.len() - 1] else null;
+                const last = self.records.entryAt(0);
                 if (last == null or !std.mem.eql(u8, query, last.?.result)) {
                     const record = self.records.append(query, shown, self.mode, if (self.mode == .programmer) self.base else .dec);
                     const entry = record catch {
@@ -215,41 +209,68 @@ const App = struct {
         window.setTitle("Calculator");
         window.setDefaultSize(min_window_width, min_window_height);
         window.setResizable(0);
-        self.variant = appearance.resolve(.dark, appearance.gtkPreference());
         self.snapshot = appearance.snapshot(self.appearance_arena.allocator());
         self.applyTheme(self.snapshot);
         self.applyFont();
-        _ = gtk.Window.signals.close_request.connect(window.as(gtk.Window), *App, windowClosed, self, .{});
-        _ = appearance.Watch.bind(&self.watch, appearance.paths(self.appearance_arena.allocator()).preferences, self, appearanceChanged) catch null;
-        _ = appearance.Watch.bind(&self.watch, appearance.paths(self.appearance_arena.allocator()).publication, self, appearanceChanged) catch null;
+        _ = gtk.Window.signals.close_request.connect(window, *App, windowClosed, self, .{});
+        const paths = appearance.paths(self.appearance_arena.allocator());
+        _ = appearance.Watch.bind(&self.watch, paths.preferences, self, appearanceChanged) catch null;
+        _ = appearance.Watch.bind(&self.watch, paths.publication, self, appearanceChanged) catch null;
 
         const body = w.column(body_spacing);
-        body.as(gtk.Widget).setHexpand(1);
-        body.as(gtk.Widget).setMarginTop(body_margin);
-        body.as(gtk.Widget).setMarginBottom(body_margin);
-        body.as(gtk.Widget).setMarginStart(body_margin);
-        body.as(gtk.Widget).setMarginEnd(body_margin);
+        const body_widget = body.as(gtk.Widget);
+        body_widget.setHexpand(1);
+        body_widget.setMarginTop(body_margin);
+        body_widget.setMarginBottom(body_margin);
+        body_widget.setMarginStart(body_margin);
+        body_widget.setMarginEnd(body_margin);
 
         const side_by_side = w.row(body_spacing);
         side_by_side.as(gtk.Widget).setVexpand(1);
+        side_by_side.append(self.buildCalculatorColumn());
+        side_by_side.append(self.buildHistoryPanel());
+        body.append(side_by_side.as(gtk.Widget));
 
-        const calculator_column = w.column(body_spacing);
-        calculator_column.as(gtk.Widget).setHexpand(1);
-        calculator_column.as(gtk.Widget).setVexpand(1);
-        const floored = minColumnWidth(layout.min_column_width, calculator_column.as(gtk.Widget));
-        self.calculator_column = floored;
-        side_by_side.append(floored);
+        self.applyMode(.basic);
 
+        window.setChild(body.as(gtk.Widget));
+        _ = self.entry.as(gtk.Widget).grabFocus();
+        window.present();
+        self.fitWindow();
+    }
+
+    fn buildCalculatorColumn(self: *App) *gtk.Widget {
+        const column = w.column(body_spacing);
+        const widget = column.as(gtk.Widget);
+        widget.setHexpand(1);
+        widget.setVexpand(1);
+        column.append(self.buildOptions());
+
+        const pages = w.column(10);
+        const pages_widget = pages.as(gtk.Widget);
+        pages_widget.setHexpand(1);
+        pages_widget.setVexpand(1);
+        pages.append(self.buildCalcCard());
+        pages.append(self.buildUnitsCard());
+        column.append(pages_widget);
+
+        self.calculator_column = boundedColumn(layout.min_column_width, 0, true, widget);
+        return self.calculator_column.?;
+    }
+
+    fn buildOptions(self: *App) *gtk.Widget {
         const options = w.row(body_spacing);
-        options.as(gtk.Widget).setHalign(.fill);
-        const names = [_:null]?[*:0]const u8{ "Basic", "Scientific", "Programmer" };
-        const dropdown = gtk.DropDown.newFromStrings(@ptrCast(&names));
-        w.name(dropdown.as(gtk.Widget), "Mode");
-        dropdown.as(gtk.Widget).setHexpand(0);
-        dropdown.as(gtk.Widget).setHalign(.start);
-        self.dropdown = dropdown;
-        _ = gobject.Object.signals.notify.connect(dropdown.as(gobject.Object), *App, modeChanged, self, .{ .detail = "selected" });
-        options.append(dropdown.as(gtk.Widget));
+        const widget = options.as(gtk.Widget);
+        widget.setHalign(.fill);
+
+        const mode_names = [_:null]?[*:0]const u8{ "Basic", "Scientific", "Programmer" };
+        const mode_dropdown = gtk.DropDown.newFromStrings(@ptrCast(&mode_names));
+        w.name(mode_dropdown.as(gtk.Widget), "Mode");
+        mode_dropdown.as(gtk.Widget).setHexpand(0);
+        mode_dropdown.as(gtk.Widget).setHalign(.start);
+        self.dropdown = mode_dropdown;
+        _ = gobject.Object.signals.notify.connect(mode_dropdown.as(gobject.Object), *App, modeChanged, self, .{ .detail = "selected" });
+        options.append(mode_dropdown.as(gtk.Widget));
 
         const base_names = [_:null]?[*:0]const u8{ "HEX", "DEC", "OCT", "BIN" };
         const base_dropdown = gtk.DropDown.newFromStrings(@ptrCast(&base_names));
@@ -271,21 +292,20 @@ const App = struct {
         _ = gtk.ToggleButton.signals.toggled.connect(units_toggle, *App, unitsToggled, self, .{});
         options.append(units_toggle.as(gtk.Widget));
 
-        const toggle = w.pill("", false);
-        toggle.as(gtk.Button).setChild(w.icon(history_icon_symbol).as(gtk.Widget));
-        toggle.as(gtk.Widget).setTooltipText("History");
-        w.name(toggle.as(gtk.Widget), "History");
-        toggle.as(gtk.Widget).setHalign(.end);
-        self.history_toggle = toggle;
-        _ = gtk.ToggleButton.signals.toggled.connect(toggle, *App, historyToggled, self, .{});
-        options.append(toggle.as(gtk.Widget));
-        self.options_row = options.as(gtk.Widget);
-        calculator_column.append(options.as(gtk.Widget));
+        const history_toggle = w.pill("", false);
+        history_toggle.as(gtk.Button).setChild(w.icon(history_icon_symbol).as(gtk.Widget));
+        history_toggle.as(gtk.Widget).setTooltipText("History");
+        w.name(history_toggle.as(gtk.Widget), "History");
+        history_toggle.as(gtk.Widget).setHalign(.end);
+        self.history_toggle = history_toggle;
+        _ = gtk.ToggleButton.signals.toggled.connect(history_toggle, *App, historyToggled, self, .{});
+        options.append(history_toggle.as(gtk.Widget));
 
-        const pages = w.column(10);
-        pages.as(gtk.Widget).setHexpand(1);
-        pages.as(gtk.Widget).setVexpand(1);
+        self.options_row = widget;
+        return widget;
+    }
 
+    fn buildCalcCard(self: *App) *gtk.Widget {
         const card = w.card();
         const entry = gtk.Entry.new();
         entry.setMaxLength(core.input_limit);
@@ -295,11 +315,12 @@ const App = struct {
         _ = gtk.Entry.signals.activate.connect(entry, *App, entered, self, .{});
         card.append(entry.as(gtk.Widget));
         self.entry = entry;
+
         self.status = w.label("", "pearl-secondary");
         card.append(self.status.as(gtk.Widget));
         card.as(gtk.Widget).setValign(.fill);
         card.as(gtk.Widget).setVexpand(1);
-        self.calc_card = card.as(gtk.Widget);
+
         const keypad = w.column(6);
         keypad.as(gtk.Widget).setVexpand(1);
         self.basic_grid = keypadGrid(self, &basic_keypad);
@@ -309,11 +330,17 @@ const App = struct {
         keypad.append(self.sci_grid.?.as(gtk.Widget));
         keypad.append(self.basic_grid.?.as(gtk.Widget));
         card.append(keypad.as(gtk.Widget));
-        pages.append(card.as(gtk.Widget));
 
-        const units_card = w.card();
-        units_card.as(gtk.Widget).setValign(.fill);
-        units_card.as(gtk.Widget).setVexpand(1);
+        self.calc_card = card.as(gtk.Widget);
+        return self.calc_card.?;
+    }
+
+    fn buildUnitsCard(self: *App) *gtk.Widget {
+        const card = w.card();
+        const widget = card.as(gtk.Widget);
+        widget.setValign(.fill);
+        widget.setVexpand(1);
+
         const cat_names = [_:null]?[*:0]const u8{
             units.name(.length), units.name(.area),        units.name(.volume), units.name(.mass),
             units.name(.speed),  units.name(.temperature), units.name(.time),   units.name(.data),
@@ -325,7 +352,7 @@ const App = struct {
         cat_dropdown.as(gtk.Widget).setHalign(.start);
         self.unit_cat = cat_dropdown;
         _ = gobject.Object.signals.notify.connect(cat_dropdown.as(gobject.Object), *App, unitCatChanged, self, .{ .detail = "selected" });
-        units_card.append(cat_dropdown.as(gtk.Widget));
+        card.append(cat_dropdown.as(gtk.Widget));
 
         const from_list = gtk.StringList.new(null);
         const to_list = gtk.StringList.new(null);
@@ -347,15 +374,15 @@ const App = struct {
         const conversion = w.row(10);
         const left = w.column(6);
         left.as(gtk.Widget).setHexpand(1);
-        const units_entry = gtk.Entry.new();
-        units_entry.setMaxLength(core.input_limit);
-        units_entry.as(gtk.Editable).setWidthChars(units_entry_width_chars);
-        units_entry.as(gtk.Widget).addCssClass("pearl-display");
-        w.name(units_entry.as(gtk.Widget), "Quantity");
-        _ = gtk.Entry.signals.activate.connect(units_entry, *App, entered, self, .{});
-        _ = gtk.Editable.signals.changed.connect(units_entry.as(gtk.Editable), *App, unitsLive, self, .{});
-        self.units_entry = units_entry;
-        left.append(units_entry.as(gtk.Widget));
+        const quantity = gtk.Entry.new();
+        quantity.setMaxLength(core.input_limit);
+        quantity.as(gtk.Editable).setWidthChars(units_entry_width_chars);
+        quantity.as(gtk.Widget).addCssClass("pearl-display");
+        w.name(quantity.as(gtk.Widget), "Quantity");
+        _ = gtk.Entry.signals.activate.connect(quantity, *App, entered, self, .{});
+        _ = gtk.Editable.signals.changed.connect(quantity.as(gtk.Editable), *App, unitsLive, self, .{});
+        self.units_entry = quantity;
+        left.append(quantity.as(gtk.Widget));
         left.append(from_dropdown.as(gtk.Widget));
         conversion.append(left.as(gtk.Widget));
 
@@ -368,75 +395,73 @@ const App = struct {
 
         const right = w.column(6);
         right.as(gtk.Widget).setHexpand(1);
-        const units_output = gtk.Entry.new();
-        units_output.setMaxLength(core.input_limit);
-        units_output.as(gtk.Editable).setWidthChars(units_entry_width_chars);
-        units_output.as(gtk.Editable).setEditable(0);
-        units_output.as(gtk.Widget).addCssClass("pearl-display");
-        w.name(units_output.as(gtk.Widget), "Result");
-        self.units_output = units_output;
-        right.append(units_output.as(gtk.Widget));
+        const output = gtk.Entry.new();
+        output.setMaxLength(core.input_limit);
+        output.as(gtk.Editable).setWidthChars(units_entry_width_chars);
+        output.as(gtk.Editable).setEditable(0);
+        output.as(gtk.Widget).addCssClass("pearl-display");
+        w.name(output.as(gtk.Widget), "Result");
+        self.units_output = output;
+        right.append(output.as(gtk.Widget));
         right.append(to_dropdown.as(gtk.Widget));
         conversion.append(right.as(gtk.Widget));
-        units_card.append(conversion.as(gtk.Widget));
+        card.append(conversion.as(gtk.Widget));
 
         self.units_status = w.label("", "pearl-secondary");
-        units_card.append(self.units_status.?.as(gtk.Widget));
+        card.append(self.units_status.?.as(gtk.Widget));
 
         const open = units.defaults(.length);
         self.syncUnitSelectors(.length, open.from, open.to);
-        units_card.as(gtk.Widget).setVisible(0);
-        self.units_card = units_card.as(gtk.Widget);
-        pages.append(units_card.as(gtk.Widget));
-        calculator_column.append(pages.as(gtk.Widget));
+        widget.setVisible(0);
+        self.units_card = widget;
+        return widget;
+    }
 
+    fn buildHistoryPanel(self: *App) *gtk.Widget {
         const page = w.column(10);
-        page.as(gtk.Widget).addCssClass("pearl-card");
-        page.as(gtk.Widget).setValign(.fill);
+        const widget = page.as(gtk.Widget);
+        widget.addCssClass("pearl-card");
+        widget.setValign(.fill);
+
         const head = w.row(10);
         head.append(w.label("Session", "pearl-section-title").as(gtk.Widget));
         const clear = w.wrappingButton("Clear");
         addKey(self, clear, .clear_history, "");
         head.append(clear.as(gtk.Widget));
         page.append(head.as(gtk.Widget));
+
         self.empty = w.label("Nothing calculated yet.", "pearl-secondary");
         self.empty.as(gtk.Widget).setVisible(0);
         page.append(self.empty.as(gtk.Widget));
+
         self.list = gtk.ListBox.new();
         self.list.setSelectionMode(.none);
         self.list.setActivateOnSingleClick(1);
         _ = gtk.ListBox.signals.row_activated.connect(self.list, *App, rowActivated, self, .{});
+
         const scroll = gtk.ScrolledWindow.new();
         scroll.setPolicy(.never, .automatic);
         scroll.setPropagateNaturalHeight(1);
         scroll.setChild(self.list.as(gtk.Widget));
-        const capped = cappedPanel(scroll.as(gtk.Widget));
+        const capped = boundedColumn(0, layout.history_panel_height, false, scroll.as(gtk.Widget));
         capped.setVexpand(1);
         page.append(capped);
-        page.as(gtk.Widget).setVisible(0);
-        self.history_panel = page.as(gtk.Widget);
-        const host = w.clamp(history_panel_width, page.as(gtk.Widget));
+        widget.setVisible(0);
+        self.history_panel = widget;
+
+        const host = w.clamp(history_panel_width, widget);
         self.history_host = host.as(gtk.Widget);
-        side_by_side.append(host.as(gtk.Widget));
-        body.append(side_by_side.as(gtk.Widget));
-
-        self.applyMode(.basic);
-
-        window.setChild(body.as(gtk.Widget));
-        _ = entry.as(gtk.Widget).grabFocus();
-        window.present();
-        self.fitWindow();
+        return self.history_host.?;
     }
 
-    fn applyTheme(self: *App, snapshot: pearl.appearance.Snapshot) void {
-        self.variant = snapshot.variant;
-        self.style.setPalette(appearance.scope(self.variant), snapshot.palette);
+    fn applyTheme(self: *App, snap: pearl.appearance.Snapshot) void {
+        self.style.setPalette(appearance.scope(snap.variant), snap.palette);
         self.style.refresh();
         if (self.window) |window| {
             const widget = window.as(gtk.Widget);
             self.style.apply(widget);
             // Density rides Pearl's component CSS through the scoped class.
-            const density = appearance.densityClass(snapshot.density);
+            const density = appearance.densityClass(snap.density);
             if (density) |class| widget.addCssClass(class) else widget.removeCssClass("pearl-compact");
         }
         self.fitWindow();
@@ -456,7 +481,7 @@ const App = struct {
 
     fn applyFont(self: *App) void {
         const alloc = self.arena.allocator();
-        const current = appearance.scope(self.variant);
+        const current = appearance.scope(self.snapshot.variant);
         const base = pearl.theme.scopedCss(alloc, "", current, self.snapshot.palette) catch return;
         var css: [:0]const u8 = base;
         const font = if (self.snapshot.font.len > 0) self.snapshot.font else (appearance.gtkFont() orelse "");
@@ -473,11 +498,14 @@ const App = struct {
     fn fillUnitLists(self: *App) void {
         const from_list = self.unit_from_list orelse return;
         const to_list = self.unit_to_list orelse return;
+        const alloc = self.arena.allocator();
         const table = units.unitsOf(self.category);
-        var names: [13]?[*:0]const u8 = undefined;
+        // The additions are a null-terminated array, so the buffer is sized to
+        // the table plus its terminator rather than a fixed guess.
+        const names = alloc.alloc(?[*:0]const u8, table.len + 1) catch return;
         for (table, 0..) |unit, position| names[position] = unit.symbol;
         names[table.len] = null;
-        const additions: [*]const [*:0]const u8 = @ptrCast(&names);
+        const additions: [*]const [*:0]const u8 = @ptrCast(names);
         from_list.splice(0, from_list.as(gio.ListModel).getNItems(), additions);
         to_list.splice(0, to_list.as(gio.ListModel).getNItems(), additions);
     }
@@ -574,15 +602,15 @@ const App = struct {
     fn applyMode(self: *App, mode: core.Mode) void {
         self.mode = mode;
         const units_mode = mode == .units;
-        self.basic_grid.?.as(gtk.Widget).setVisible(@intFromBool(mode != .programmer));
-        self.sci_grid.?.as(gtk.Widget).setVisible(@intFromBool(mode == .scientific));
-        self.prog_grid.?.as(gtk.Widget).setVisible(if (mode == .programmer) 1 else 0);
-        if (self.calc_card) |card| card.setVisible(@intFromBool(!units_mode));
-        if (self.units_card) |card| card.setVisible(@intFromBool(units_mode));
-        if (self.base_dropdown) |dropdown| dropdown.as(gtk.Widget).setVisible(@intFromBool(mode == .programmer));
-        self.dropdown.as(gtk.Widget).setVisible(@intFromBool(!units_mode));
-        if (self.history_toggle) |toggle| toggle.as(gtk.Widget).setVisible(@intFromBool(!units_mode));
-        if (self.history_host) |host| host.setVisible(@intFromBool(!units_mode));
+        show(self.basic_grid, mode != .programmer);
+        show(self.sci_grid, mode == .scientific);
+        show(self.prog_grid, mode == .programmer);
+        show(self.calc_card, !units_mode);
+        show(self.units_card, units_mode);
+        show(self.base_dropdown, mode == .programmer);
+        show(self.dropdown, !units_mode);
+        show(self.history_toggle, !units_mode);
+        show(self.history_host, !units_mode);
         if (self.units_toggle) |toggle| {
             self.syncing = true;
             defer self.syncing = false;
@@ -618,7 +646,7 @@ const App = struct {
         App.recordWidth(self.units_card, &self.units_page_width);
         const parts = [_]c_int{ self.options_width, self.calc_page_width, self.units_page_width };
         const column = layout.columnWidth(&parts);
-        if (self.calculator_column) |host| setFloorMin(host, column);
+        if (self.calculator_column) |host| setFloor(host.as(gobject.Object), column);
         var pmin: c_int = 0;
         var pnat: c_int = 0;
         var panel_visible = false;
@@ -635,10 +663,11 @@ const App = struct {
     }
 
     fn syncDropdown(self: *App, mode: core.Mode) void {
+        const dropdown = self.dropdown orelse return;
         self.syncing = true;
         defer self.syncing = false;
         if (mode == .units) return;
-        self.dropdown.setSelected(switch (mode) {
+        dropdown.setSelected(switch (mode) {
             .basic => 0,
             .scientific => 1,
             .programmer => 2,
@@ -661,7 +690,8 @@ const App = struct {
     fn modeChanged(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
         _ = pspec;
         if (self.syncing) return;
-        self.applyMode(switch (self.dropdown.getSelected()) {
+        const dropdown = self.dropdown orelse return;
+        self.applyMode(switch (dropdown.getSelected()) {
             1 => .scientific,
             2 => .programmer,
             else => .basic,
@@ -791,7 +821,7 @@ const App = struct {
         .{ .label = "e", .token = "e", .action = .append, .column = 2, .row = 4, .width = 2 },
     };
 
-    fn keypadGrid(self: *App, entries: []const KeypadKey) *gtk.Grid {
+    fn keypadGrid(self: *App, entries: []const KeypadKey) *gtk.Widget {
         const grid = gtk.Grid.new();
         grid.setColumnHomogeneous(1);
         grid.setRowHomogeneous(1);
@@ -804,7 +834,7 @@ const App = struct {
             if (key.digit) |c| self.digit_keys.append(a, .{ .button = button, .c = c }) catch {};
             grid.attach(button.as(gtk.Widget), key.column, key.row, key.width, 1);
         }
-        return grid;
+        return grid.as(gtk.Widget);
     }
 
     fn addKey(self: *App, button: *gtk.Button, action: Action, token: [:0]const u8) void {
@@ -829,69 +859,64 @@ const App = struct {
     }
 };
 
-const floor_min_key = "pearl-floor-minimum";
-fn floorMin(host: *gtk.Widget) c_int {
-    const data = host.as(gobject.Object).getData(floor_min_key) orelse return 0;
+const floor_key = "pearl-floor-minimum";
+const cap_key = "pearl-natural-cap";
+
+fn intData(host: *gobject.Object, key: [*:0]const u8) c_int {
+    const data = host.getData(key) orelse return 0;
     return @intCast(@intFromPtr(data));
 }
-fn setFloorMin(host: *gtk.Widget, minimum: c_int) void {
-    host.as(gobject.Object).setData(floor_min_key, @ptrFromInt(@as(usize, @intCast(minimum))));
-}
-fn minColumnWidth(minimum: c_int, child: *gtk.Widget) *gtk.Widget {
-    const Layout = struct {
-        fn mode(_: *gtk.Widget) callconv(.c) gtk.SizeRequestMode {
-            return .height_for_width;
-        }
-        fn measure(host: *gtk.Widget, orientation: gtk.Orientation, for_size: c_int, min: *c_int, natural: *c_int, min_baseline: *c_int, natural_baseline: *c_int) callconv(.c) void {
-            min.* = 0;
-            natural.* = 0;
-            min_baseline.* = -1;
-            natural_baseline.* = -1;
-            const inner = host.getFirstChild() orelse return;
-            if (inner.getVisible() == 0) return;
-            inner.measure(orientation, for_size, min, natural, null, null);
-            if (orientation == .horizontal) natural.* = @max(natural.*, floorMin(host));
-        }
-        fn allocate(host: *gtk.Widget, available: c_int, height: c_int, baseline: c_int) callconv(.c) void {
-            const inner = host.getFirstChild() orelse return;
-            if (inner.getVisible() == 0) return;
-            const area: gtk.Allocation = .{ .f_x = 0, .f_y = 0, .f_width = available, .f_height = height };
-            inner.sizeAllocate(&area, baseline);
-        }
-    };
-    const host = w.column(0);
-    host.as(gobject.Object).setData(floor_min_key, @ptrFromInt(@as(usize, @intCast(minimum))));
-    host.as(gtk.Widget).setHexpand(1);
-    host.as(gtk.Widget).setVexpand(1);
-    host.as(gtk.Widget).setLayoutManager(gtk.CustomLayout.new(Layout.mode, Layout.measure, Layout.allocate).as(gtk.LayoutManager));
-    host.append(child);
-    return host.as(gtk.Widget);
+
+fn setIntData(host: *gobject.Object, key: [*:0]const u8, value: c_int) void {
+    host.setData(key, @ptrFromInt(@as(usize, @intCast(value))));
 }
 
-fn cappedPanel(child: *gtk.Widget) *gtk.Widget {
+fn setFloor(host: *gobject.Object, minimum: c_int) void {
+    setIntData(host, floor_key, minimum);
+}
+
+// One wrapper that either floors the natural width (the calculator column) or
+// caps the natural height (the history panel); a zero bound means unbounded.
+fn boundedColumn(floor: c_int, cap: c_int, expand: bool, child: *gtk.Widget) *gtk.Widget {
     const Layout = struct {
         fn mode(_: *gtk.Widget) callconv(.c) gtk.SizeRequestMode {
             return .height_for_width;
         }
         fn measure(host: *gtk.Widget, orientation: gtk.Orientation, for_size: c_int, minimum: *c_int, natural: *c_int, minimum_baseline: *c_int, natural_baseline: *c_int) callconv(.c) void {
+            minimum.* = 0;
+            natural.* = 0;
+            minimum_baseline.* = -1;
+            natural_baseline.* = -1;
             const inner = host.getFirstChild() orelse return;
+            if (inner.getVisible() == 0) return;
+            const floor_bound = intData(host.as(gobject.Object), floor_key);
+            if (floor_bound > 0) {
+                inner.measure(orientation, for_size, minimum, natural, null, null);
+                if (orientation == .horizontal) natural.* = @max(natural.*, floor_bound);
+                return;
+            }
             inner.measure(orientation, for_size, minimum, natural, minimum_baseline, natural_baseline);
-            if (orientation == .vertical) natural.* = @max(minimum.*, @min(natural.*, history_panel_height));
+            const cap_bound = intData(host.as(gobject.Object), cap_key);
+            if (orientation == .vertical and cap_bound > 0) natural.* = @max(minimum.*, @min(natural.*, cap_bound));
         }
         fn allocate(host: *gtk.Widget, available: c_int, height: c_int, baseline: c_int) callconv(.c) void {
             const inner = host.getFirstChild() orelse return;
+            if (inner.getVisible() == 0) return;
             const area: gtk.Allocation = .{ .f_x = 0, .f_y = 0, .f_width = available, .f_height = height };
             inner.sizeAllocate(&area, baseline);
         }
     };
+
     const host = w.column(0);
+    setIntData(host.as(gobject.Object), floor_key, floor);
+    setIntData(host.as(gobject.Object), cap_key, cap);
+    if (expand) {
+        host.as(gtk.Widget).setHexpand(1);
+        host.as(gtk.Widget).setVexpand(1);
+    }
     host.as(gtk.Widget).setLayoutManager(gtk.CustomLayout.new(Layout.mode, Layout.measure, Layout.allocate).as(gtk.LayoutManager));
     host.append(child);
     return host.as(gtk.Widget);
-}
-
-fn scope(variant: pearl.selection.Variant) [:0]const u8 {
-    return appearance.scope(variant);
 }
 
 fn appearanceChanged(context: *anyopaque) callconv(.c) void {
@@ -935,6 +960,13 @@ fn diagnosticText(d: core.Diagnostic) []const u8 {
 fn numberPart(text: []const u8) []const u8 {
     const space = std.mem.indexOfScalar(u8, text, ' ') orelse return text;
     return text[0..space];
+}
+
+// Every visibility toggle goes through here: the widgets are stored as their
+// concrete types for the signal handlers, so the cast happens once.
+fn show(part: anytype, visible: bool) void {
+    const widget = (part orelse return).as(gtk.Widget);
+    widget.setVisible(@intFromBool(visible));
 }
 
 pub fn main() void {

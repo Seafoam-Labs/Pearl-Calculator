@@ -1,11 +1,13 @@
-
 const std = @import("std");
 
 pub const body_margin: c_int = 16;
 pub const body_spacing: c_int = 14;
 pub const history_panel_width: c_int = 190;
+pub const history_panel_height: c_int = 240;
 
 pub const min_window_width: c_int = 360;
+pub const min_window_height: c_int = 480;
+pub const titlebar_buffer: c_int = 12;
 
 pub const min_column_width: c_int = min_window_width - 2 * body_margin;
 
