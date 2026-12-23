@@ -6,6 +6,9 @@ pub const history_panel_width: c_int = 190;
 pub const history_panel_height: c_int = 240;
 
 pub const min_window_width: c_int = 360;
+// Only the size the window is created at, before the first measurement. It is no longer
+// a floor: a page is sized by what it shows, so a keypad shorter than this does not get
+// stretched to it.
 pub const min_window_height: c_int = 480;
 pub const titlebar_buffer: c_int = 12;
 
@@ -23,6 +26,12 @@ pub fn panelContribution(visible: bool, natural: c_int) c_int {
 
 pub fn windowWidth(measured: []const c_int, panel_visible: bool, panel_natural: c_int) c_int {
     return columnWidth(measured) + 2 * body_margin + panelContribution(panel_visible, panel_natural);
+}
+
+// Every page is sized by what it shows, so a keypad that measures shorter than the
+// opening height is not stretched to it and the window ends at the last row of keys.
+pub fn windowHeight(natural: c_int) c_int {
+    return natural + titlebar_buffer;
 }
 
 pub fn leftover(window: c_int, column: c_int, panel_contribution: c_int) c_int {
@@ -89,11 +98,32 @@ test "a hidden panel takes no gap, a visible one does" {
     try std.testing.expectEqual(body_spacing + history_panel_width, panelContribution(true, history_panel_width));
 }
 
-test "a page measured later cannot change the column once the widest is known" {
+test "a visible page keeps the width it has reached" {
     var widest: c_int = 0;
     widest = @max(widest, 420);
     widest = @max(widest, 300);
     try std.testing.expectEqual(@as(c_int, 420), columnWidth(&[_]c_int{ widest, 260 }));
     const order_swapped = @max(@max(300, 420), 260);
     try std.testing.expectEqual(@as(c_int, 420), columnWidth(&[_]c_int{order_swapped}));
+}
+
+test "the height is the page in view plus the titlebar, with no floor" {
+    for ([_]c_int{ 0, 120, min_window_height - titlebar_buffer, 1000 }) |natural|
+        try std.testing.expectEqual(natural + titlebar_buffer, windowHeight(natural));
+    // A keypad shorter than the opening height shrinks the window instead of being
+    // stretched, which is the band of empty space under the keys.
+    try std.testing.expect(windowHeight(120) < min_window_height);
+    try std.testing.expectEqual(min_window_height, windowHeight(min_window_height - titlebar_buffer));
+    try std.testing.expectEqual(min_window_height + 1, windowHeight(min_window_height - titlebar_buffer + 1));
+}
+
+test "a page that is not in view claims nothing, so the column can shrink back" {
+    const keypad = min_column_width + 60;
+    const units = min_column_width + 140;
+    // While both are measured, the widest wins and a narrower page cannot pull it in.
+    try std.testing.expectEqual(units, columnWidth(&[_]c_int{ keypad, units }));
+    // Leaving a page releases its width, so the window returns to the page in view.
+    try std.testing.expectEqual(keypad, columnWidth(&[_]c_int{ keypad, 0 }));
+    try std.testing.expectEqual(units, columnWidth(&[_]c_int{ 0, units }));
+    try std.testing.expectEqual(min_column_width, columnWidth(&[_]c_int{ 0, 0 }));
 }

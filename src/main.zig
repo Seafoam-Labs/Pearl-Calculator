@@ -35,9 +35,21 @@ const history_panel_width: c_int = layout.history_panel_width;
 const history_panel_height: c_int = layout.history_panel_height;
 const history_icon_symbol = "preferences-system-time-symbolic";
 
-const units_icon_symbol = "object-flip-horizontal-symbolic";
+// Ordered as core.Mode, so a segment's index is the mode it selects. Each mode shows
+// a universal indicator rather than its name: the row stays narrower than the keypad, so
+// the keypad drives the window width again, and the segments come out equal. The name is
+// kept on the tooltip and the accessible name, which still reads out in full.
+const mode_glyphs = [_][*:0]const u8{ "\u{00b1}", "\u{221A}", "01", "\u{21c4}" };
+const mode_names = [_][*:0]const u8{ "Basic", "Scientific", "Programmer", "Units" };
 
-const entry_css = "entry.pearl-display { font-size: 1.4em; min-height: 42px; padding: 0 12px; }\n";
+// Ordered as the segments appear, since core.Base's values are the radices themselves
+// rather than positions, so the pill's index cannot be cast to a base.
+const base_names = [_][*:0]const u8{ "HEX", "DEC", "OCT", "BIN" };
+const base_values = [_]core.Base{ .hex, .dec, .oct, .bin };
+
+// Only sizing, no colors, so the palette stays whatever libpearl resolves for the
+// user's theme. The min-width keeps a one-letter unit from collapsing its segment.
+const local_css = "entry.pearl-display { font-size: 1.4em; min-height: 42px; padding: 0 12px; }\ndropdown.pearl-select > button { min-width: 84px; padding: 4px 12px; }\n";
 const entry_width_chars: c_int = 26;
 
 const units_entry_width_chars: c_int = 13;
@@ -65,22 +77,21 @@ const App = struct {
     records: history.History,
     mode: core.Mode = .basic,
     base: core.Base = .hex,
-    dropdown: ?(*gtk.DropDown) = null,
+    mode_pills: [4]?(*gtk.ToggleButton) = .{ null, null, null, null },
     basic_grid: ?(*gtk.Widget) = null,
     sci_grid: ?(*gtk.Widget) = null,
     prog_grid: ?(*gtk.Widget) = null,
     digit_keys: std.ArrayListUnmanaged(DigitKey) = .empty,
-    base_dropdown: ?(*gtk.DropDown) = null,
+    base_pills: [4]?(*gtk.ToggleButton) = .{ null, null, null, null },
+    base_row: ?(*gtk.Widget) = null,
     category: units.Category = .length,
     from_unit: usize = 0,
     to_unit: usize = 0,
-    last_mode: core.Mode = .basic,
-    units_toggle: ?(*gtk.ToggleButton) = null,
     history_toggle: ?(*gtk.ToggleButton) = null,
     history_open: bool = false,
     history_host: ?(*gtk.Widget) = null,
     calculator_column: ?(*gtk.Widget) = null,
-    options_row: ?(*gtk.Widget) = null,
+    options_area: ?(*gtk.Widget) = null,
     options_width: c_int = 0,
     calc_page_width: c_int = 0,
     units_page_width: c_int = 0,
@@ -99,6 +110,10 @@ const App = struct {
 
     fn setText(self: *App, label: *gtk.Label, text: []const u8) void {
         label.setText(self.z(text));
+        // The line exists only to carry a message, so an empty one takes no room.
+        // Left visible it keeps a blank line in the card whether or not there is a
+        // diagnostic to show.
+        label.as(gtk.Widget).setVisible(@intFromBool(text.len > 0));
     }
 
     fn setStatus(self: *App, text: []const u8) void {
@@ -211,6 +226,7 @@ const App = struct {
         const window = gtk.ApplicationWindow.new(self.app).as(gtk.Window);
         self.window = window;
         window.setTitle("Calculator");
+        // The opening size only; fitWindow then sizes the window to the page in view.
         window.setDefaultSize(min_window_width, min_window_height);
         window.setResizable(0);
         self.snapshot = decode.snapshot(self.appearance_arena.allocator());
@@ -263,57 +279,58 @@ const App = struct {
     }
 
     fn buildOptions(self: *App) *gtk.Widget {
-        const options = w.row(body_spacing);
+        const options = w.column(body_spacing);
         const widget = options.as(gtk.Widget);
         widget.setHalign(.fill);
 
-        const mode_names = [_:null]?[*:0]const u8{ "Basic", "Scientific", "Programmer" };
-        const mode_dropdown = gtk.DropDown.newFromStrings(@ptrCast(&mode_names));
-        w.name(mode_dropdown.as(gtk.Widget), "Mode");
-        mode_dropdown.as(gtk.Widget).setHexpand(0);
-        mode_dropdown.as(gtk.Widget).setHalign(.start);
-        self.dropdown = mode_dropdown;
-        _ = gobject.Object.signals.notify.connect(mode_dropdown.as(gobject.Object), *App, modeChanged, self, .{ .detail = "selected" });
-        options.append(mode_dropdown.as(gtk.Widget));
-
-        const base_names = [_:null]?[*:0]const u8{ "HEX", "DEC", "OCT", "BIN" };
-        const base_dropdown = gtk.DropDown.newFromStrings(@ptrCast(&base_names));
-        w.name(base_dropdown.as(gtk.Widget), "Base");
-        base_dropdown.as(gtk.Widget).setHexpand(0);
-        base_dropdown.as(gtk.Widget).setHalign(.start);
-        base_dropdown.as(gtk.Widget).setVisible(0);
-        self.base_dropdown = base_dropdown;
-        _ = gobject.Object.signals.notify.connect(base_dropdown.as(gobject.Object), *App, baseChanged, self, .{ .detail = "selected" });
-        options.append(base_dropdown.as(gtk.Widget));
-
-        const units_toggle = w.pill("", false);
-        units_toggle.as(gtk.Button).setChild(w.icon(units_icon_symbol).as(gtk.Widget));
-        units_toggle.as(gtk.Widget).setTooltipText("Units");
-        w.name(units_toggle.as(gtk.Widget), "Units");
-        self.units_toggle = units_toggle;
-        units_toggle.as(gtk.Widget).setHexpand(1);
-        units_toggle.as(gtk.Widget).setHalign(.end);
-        _ = gtk.ToggleButton.signals.toggled.connect(units_toggle, *App, unitsToggled, self, .{});
-        options.append(units_toggle.as(gtk.Widget));
+        // One linked row reads as a single control: every mode is visible at once,
+        // the segment for the mode in use is filled with the palette accent, and a
+        // mode is one click away rather than a click plus a popover. The history chip
+        // ends the same line, so it is part of that control instead of sitting alone
+        // on a second line with nothing beside it.
+        const segments = w.row(0);
+        const segments_widget = segments.as(gtk.Widget);
+        segments_widget.addCssClass("linked");
+        segments_widget.setHexpand(1);
+        w.name(segments_widget, "Mode");
+        var first: ?(*gtk.ToggleButton) = null;
+        for (mode_glyphs, 0..) |glyph, index| {
+            const segment = w.pill(glyph, false);
+            segment.as(gtk.Widget).setHexpand(1);
+            segment.as(gtk.Widget).setTooltipText(mode_names[index]);
+            w.name(segment.as(gtk.Widget), mode_names[index]);
+            if (first) |anchor| segment.setGroup(anchor) else first = segment;
+            self.mode_pills[index] = segment;
+            _ = gtk.Button.signals.clicked.connect(segment.as(gtk.Button), *App, modePicked, self, .{});
+            segments.append(segment.as(gtk.Widget));
+        }
+        const line = w.row(6);
+        line.append(segments_widget);
 
         const history_toggle = w.pill("", false);
         history_toggle.as(gtk.Button).setChild(w.icon(history_icon_symbol).as(gtk.Widget));
         history_toggle.as(gtk.Widget).setTooltipText("History");
         w.name(history_toggle.as(gtk.Widget), "History");
-        history_toggle.as(gtk.Widget).setHalign(.end);
         self.history_toggle = history_toggle;
         _ = gtk.ToggleButton.signals.toggled.connect(history_toggle, *App, historyToggled, self, .{});
-        options.append(history_toggle.as(gtk.Widget));
+        line.append(history_toggle.as(gtk.Widget));
+        options.append(line.as(gtk.Widget));
 
-        self.options_row = widget;
+        self.options_area = widget;
         return widget;
     }
 
     fn buildCalcCard(self: *App) *gtk.Widget {
         const card = w.card();
+        // Tighter than the card default, so the display and the base read as one block.
+        // The base carries its own bottom gap below, so the keypad is not glued to it.
+        card.setSpacing(6);
         const entry = gtk.Entry.new();
         entry.setMaxLength(core.input_limit);
         entry.as(gtk.Editable).setWidthChars(entry_width_chars);
+        // Button labels center by default, so the display text has to center too or the
+        // card reads as left-aligned under a centered keypad.
+        entry.as(gtk.Editable).setAlignment(0.5);
         entry.as(gtk.Widget).addCssClass("pearl-display");
         w.name(entry.as(gtk.Widget), "Expression");
         _ = gtk.Entry.signals.activate.connect(entry, *App, entered, self, .{});
@@ -321,7 +338,36 @@ const App = struct {
         self.entry = entry;
 
         self.status = w.label("", "pearl-secondary");
+        self.status.setXalign(0.5);
+        self.setStatus("");
         card.append(self.status.as(gtk.Widget));
+
+        // The base belongs to Programmer mode, so it lives with the keypad it controls
+        // rather than in the options line. Centered and not expanding, it takes only the
+        // width of its labels. Same linked pills as the mode selector: all four bases
+        // are visible at once, so switching is one click rather than a popover.
+        const base_row = w.row(0);
+        const base_widget = base_row.as(gtk.Widget);
+        base_widget.addCssClass("linked");
+        base_widget.setHalign(.center);
+        base_widget.setVisible(0);
+        // Card spacing is uniform, so the extra room between the base and the keys is
+        // the row's own margin: tight under the display, clear air above the keypad.
+        base_widget.setMarginBottom(8);
+        w.name(base_widget, "Base");
+        var anchor: ?(*gtk.ToggleButton) = null;
+        for (base_names, 0..) |label, index| {
+            const segment = w.pill(label, base_values[index] == self.base);
+            segment.as(gtk.Widget).setTooltipText(label);
+            w.name(segment.as(gtk.Widget), label);
+            if (anchor) |first| segment.setGroup(first) else anchor = segment;
+            self.base_pills[index] = segment;
+            _ = gtk.Button.signals.clicked.connect(segment.as(gtk.Button), *App, basePicked, self, .{});
+            base_row.append(segment.as(gtk.Widget));
+        }
+        self.base_row = base_widget;
+        card.append(base_widget);
+
         card.as(gtk.Widget).setValign(.fill);
         card.as(gtk.Widget).setVexpand(1);
 
@@ -353,7 +399,8 @@ const App = struct {
         const cat_dropdown = gtk.DropDown.newFromStrings(@ptrCast(&cat_names));
         w.name(cat_dropdown.as(gtk.Widget), "Category");
         cat_dropdown.as(gtk.Widget).setHexpand(0);
-        cat_dropdown.as(gtk.Widget).setHalign(.start);
+        cat_dropdown.as(gtk.Widget).setHalign(.fill);
+        cat_dropdown.as(gtk.Widget).addCssClass("pearl-select");
         self.unit_cat = cat_dropdown;
         _ = gobject.Object.signals.notify.connect(cat_dropdown.as(gobject.Object), *App, unitCatChanged, self, .{ .detail = "selected" });
         card.append(cat_dropdown.as(gtk.Widget));
@@ -366,52 +413,64 @@ const App = struct {
         const to_dropdown = gtk.DropDown.new(to_list.as(gio.ListModel), null);
         w.name(from_dropdown.as(gtk.Widget), "From unit");
         w.name(to_dropdown.as(gtk.Widget), "To unit");
-        from_dropdown.as(gtk.Widget).setHexpand(0);
-        from_dropdown.as(gtk.Widget).setHalign(.start);
-        to_dropdown.as(gtk.Widget).setHexpand(0);
-        to_dropdown.as(gtk.Widget).setHalign(.start);
+        for ([_]*gtk.DropDown{ from_dropdown, to_dropdown }) |dropdown| {
+            dropdown.as(gtk.Widget).setHexpand(1);
+            dropdown.as(gtk.Widget).setHalign(.fill);
+            dropdown.as(gtk.Widget).addCssClass("pearl-select");
+        }
         self.unit_from = from_dropdown;
         self.unit_to = to_dropdown;
         _ = gobject.Object.signals.notify.connect(from_dropdown.as(gobject.Object), *App, unitPairChanged, self, .{ .detail = "selected" });
         _ = gobject.Object.signals.notify.connect(to_dropdown.as(gobject.Object), *App, unitPairChanged, self, .{ .detail = "selected" });
 
-        const conversion = w.row(10);
-        const left = w.column(6);
-        left.as(gtk.Widget).setHexpand(1);
+        const values = w.row(10);
         const quantity = gtk.Entry.new();
         quantity.setMaxLength(core.input_limit);
         quantity.as(gtk.Editable).setWidthChars(units_entry_width_chars);
+        quantity.as(gtk.Editable).setAlignment(0.5);
         quantity.as(gtk.Widget).addCssClass("pearl-display");
+        quantity.as(gtk.Widget).setHexpand(1);
         w.name(quantity.as(gtk.Widget), "Quantity");
         _ = gtk.Entry.signals.activate.connect(quantity, *App, entered, self, .{});
         _ = gtk.Editable.signals.changed.connect(quantity.as(gtk.Editable), *App, unitsLive, self, .{});
         self.units_entry = quantity;
-        left.append(quantity.as(gtk.Widget));
-        left.append(from_dropdown.as(gtk.Widget));
-        conversion.append(left.as(gtk.Widget));
+        values.append(quantity.as(gtk.Widget));
 
-        const swap = w.wrappingButton(swap_glyph);
-        swap.as(gtk.Widget).setTooltipText("Swap");
-        w.name(swap.as(gtk.Widget), "Swap");
-        swap.as(gtk.Widget).setValign(.center);
-        _ = gtk.Button.signals.clicked.connect(swap, *App, swapUnits, self, .{});
-        conversion.append(swap.as(gtk.Widget));
-
-        const right = w.column(6);
-        right.as(gtk.Widget).setHexpand(1);
         const output = gtk.Entry.new();
         output.setMaxLength(core.input_limit);
         output.as(gtk.Editable).setWidthChars(units_entry_width_chars);
         output.as(gtk.Editable).setEditable(0);
+        output.as(gtk.Editable).setAlignment(0.5);
         output.as(gtk.Widget).addCssClass("pearl-display");
+        output.as(gtk.Widget).setHexpand(1);
         w.name(output.as(gtk.Widget), "Result");
         self.units_output = output;
-        right.append(output.as(gtk.Widget));
-        right.append(to_dropdown.as(gtk.Widget));
-        conversion.append(right.as(gtk.Widget));
-        card.append(conversion.as(gtk.Widget));
+        values.append(output.as(gtk.Widget));
+        card.append(values.as(gtk.Widget));
+
+        // The selectors and the swap are one linked strip, so the pair reads as a
+        // single control like the mode pills instead of two boxes with a glyph
+        // floating between them. Each number sits over the unit it is in.
+        const selects = w.row(0);
+        const selects_widget = selects.as(gtk.Widget);
+        selects_widget.addCssClass("linked");
+        selects_widget.setHexpand(1);
+        w.name(selects_widget, "Units");
+
+        const swap = w.wrappingButton(swap_glyph);
+        swap.as(gtk.Widget).setTooltipText("Swap");
+        w.name(swap.as(gtk.Widget), "Swap");
+        swap.as(gtk.Widget).setValign(.fill);
+        _ = gtk.Button.signals.clicked.connect(swap, *App, swapUnits, self, .{});
+
+        selects.append(from_dropdown.as(gtk.Widget));
+        selects.append(swap.as(gtk.Widget));
+        selects.append(to_dropdown.as(gtk.Widget));
+        card.append(selects_widget);
 
         self.units_status = w.label("", "pearl-secondary");
+        self.units_status.?.setXalign(0.5);
+        self.setUnitsStatus("");
         card.append(self.units_status.?.as(gtk.Widget));
 
         const open = units.defaults(.length);
@@ -585,22 +644,33 @@ const App = struct {
         self.refreshUnits();
     }
 
-    fn unitsToggled(button: *gtk.ToggleButton, self: *App) callconv(.c) void {
-        if (self.syncing) return;
-        if (button.getActive() != 0) {
-            self.last_mode = if (self.mode == .units) self.last_mode else self.mode;
-            self.applyMode(.units);
+    // clicked is read from the button that fired rather than from which segment is
+    // active: the group clears the old segment after the new one reports, so a scan
+    // for the active segment would find the one already in use. Pressing the segment
+    // that is already selected turns it off, so it is put back before applying.
+    fn modePicked(button: *gtk.Button, self: *App) callconv(.c) void {
+        for (self.mode_pills, 0..) |pill, index| {
+            const segment = pill orelse continue;
+            if (segment.as(gtk.Button) != button) continue;
+            if (segment.getActive() == 0) segment.setActive(1);
+            self.applyMode(@fromBackingInt(@intCast(index)));
             return;
         }
-        const back = if (self.last_mode == .units) core.Mode.basic else self.last_mode;
-        self.applyMode(back);
     }
 
     fn historyToggled(button: *gtk.ToggleButton, self: *App) callconv(.c) void {
         const panel = self.history_panel orelse return;
         self.history_open = button.getActive() != 0;
         panel.setVisible(@intFromBool(self.history_open));
+        show(self.history_host, self.panelShows());
         self.fitWindow();
+    }
+
+    // The host is only an anchor for the panel: while the panel is closed it shows
+    // nothing and must take no space, otherwise the row puts a gap after it and the
+    // window comes out wider than its content on the right side.
+    fn panelShows(self: *App) bool {
+        return self.history_open and self.mode != .units;
     }
 
     fn applyMode(self: *App, mode: core.Mode) void {
@@ -611,15 +681,10 @@ const App = struct {
         show(self.prog_grid, mode == .programmer);
         show(self.calc_card, !units_mode);
         show(self.units_card, units_mode);
-        show(self.base_dropdown, mode == .programmer);
-        show(self.dropdown, !units_mode);
+        show(self.base_row, mode == .programmer);
         show(self.history_toggle, !units_mode);
-        show(self.history_host, !units_mode);
-        if (self.units_toggle) |toggle| {
-            self.syncing = true;
-            defer self.syncing = false;
-            toggle.setActive(@intFromBool(units_mode));
-        }
+        show(self.history_host, self.panelShows());
+        self.syncModePills(mode);
         self.applyBase();
         self.setStatus("");
         if (units_mode) self.refreshUnits();
@@ -635,7 +700,14 @@ const App = struct {
 
     fn recordWidth(widget: ?(*gtk.Widget), field: *c_int) void {
         const part = widget orelse return;
-        if (part.getVisible() == 0) return;
+        // A page that is not in view gives up its claim on the column, so the
+        // window can return to the size of the page in view. The high-water mark
+        // is kept only while the page is showing, so content within a page cannot
+        // pull the edge back in.
+        if (part.getVisible() == 0) {
+            field.* = 0;
+            return;
+        }
         var min: c_int = 0;
         var nat: c_int = 0;
         part.measure(.horizontal, -1, &min, &nat, null, null);
@@ -645,7 +717,7 @@ const App = struct {
     fn fitWindow(self: *App) void {
         const window = self.window orelse return;
         const widget = window.as(gtk.Widget);
-        App.recordWidth(self.options_row, &self.options_width);
+        App.recordWidth(self.options_area, &self.options_width);
         App.recordWidth(self.calc_card, &self.calc_page_width);
         App.recordWidth(self.units_card, &self.units_page_width);
         const parts = [_]c_int{ self.options_width, self.calc_page_width, self.units_page_width };
@@ -655,64 +727,42 @@ const App = struct {
         var pnat: c_int = 0;
         var panel_visible = false;
         if (self.history_host) |host| {
-            panel_visible = host.getVisible() != 0;
+            panel_visible = self.panelShows();
             host.measure(.horizontal, -1, &pmin, &pnat, null, null);
         }
         const width = layout.windowWidth(&parts, panel_visible, pnat);
         var hmin: c_int = 0;
         var hnat: c_int = 0;
         widget.measure(.vertical, width, &hmin, &hnat, null, null);
-        window.setDefaultSize(width, @max(hnat + titlebar_buffer, min_window_height));
+        window.setDefaultSize(width, layout.windowHeight(hnat));
         widget.queueResize();
     }
 
-    fn syncDropdown(self: *App, mode: core.Mode) void {
-        const dropdown = self.dropdown orelse return;
+    fn syncModePills(self: *App, mode: core.Mode) void {
         self.syncing = true;
         defer self.syncing = false;
-        if (mode == .units) return;
-        dropdown.setSelected(switch (mode) {
-            .basic => 0,
-            .scientific => 1,
-            .programmer => 2,
-            .units => unreachable,
-        });
+        for (self.mode_pills, 0..) |pill, index| {
+            const segment = pill orelse continue;
+            segment.setActive(@intFromBool(index == @backingInt(mode)));
+        }
     }
 
     fn syncBase(self: *App, base: core.Base) void {
-        const dropdown = self.base_dropdown orelse return;
-        self.syncing = true;
-        defer self.syncing = false;
-        dropdown.setSelected(switch (base) {
-            .hex => 0,
-            .dec => 1,
-            .oct => 2,
-            .bin => 3,
-        });
+        for (self.base_pills, 0..) |pill, index| {
+            const segment = pill orelse continue;
+            segment.setActive(@intFromBool(base_values[index] == base));
+        }
     }
 
-    fn modeChanged(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
-        _ = pspec;
-        if (self.syncing) return;
-        const dropdown = self.dropdown orelse return;
-        self.applyMode(switch (dropdown.getSelected()) {
-            1 => .scientific,
-            2 => .programmer,
-            else => .basic,
-        });
-    }
-
-    fn baseChanged(_: *gobject.Object, pspec: *gobject.ParamSpec, self: *App) callconv(.c) void {
-        _ = pspec;
-        if (self.syncing) return;
-        const dropdown = self.base_dropdown orelse return;
-        self.base = switch (dropdown.getSelected()) {
-            1 => .dec,
-            2 => .oct,
-            3 => .bin,
-            else => .hex,
-        };
-        self.applyBase();
+    fn basePicked(button: *gtk.Button, self: *App) callconv(.c) void {
+        for (self.base_pills, 0..) |pill, index| {
+            const segment = pill orelse continue;
+            if (segment.as(gtk.Button) != button) continue;
+            if (segment.getActive() == 0) segment.setActive(1);
+            self.base = base_values[index];
+            self.applyBase();
+            return;
+        }
     }
 
     fn rowActivated(_: *gtk.ListBox, row: *gtk.ListBoxRow, self: *App) callconv(.c) void {
@@ -721,7 +771,6 @@ const App = struct {
         self.setEntryText(record.expression);
         self.setStatus("");
         self.applyMode(record.mode);
-        self.syncDropdown(record.mode);
         if (record.mode == .programmer) self.syncBase(record.base);
     }
 
@@ -792,7 +841,7 @@ pub fn main() void {
     defer style.deinit();
 
     const provider = gtk.CssProvider.new();
-    provider.loadFromData(entry_css, -1);
+    provider.loadFromData(local_css, -1);
     gtk.StyleContext.addProviderForDisplay(display, provider.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_USER + 2);
     defer gtk.StyleContext.removeProviderForDisplay(display, provider.as(gtk.StyleProvider));
     defer provider.unref();

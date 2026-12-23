@@ -3,9 +3,9 @@
 A basic Windows-style calculator written in **Zig 0.17.1 and GTK4** for
 Devario, using **libpearl** for its GUI. It evaluates from a keypad or from
 typed expressions, and keeps every calculation of the current session in a
-history panel that expands out of the side. A dropdown switches between **Basic**,
-**Scientific**, and **Programmer** grammars, and a toggle opens the **Units** page
-for everyday conversions.
+history panel that expands out of the side. A segmented row switches between the
+**Basic**, **Scientific**, and **Programmer** grammars and the **Units** page for
+everyday conversions, so the mode in use is always visible.
 
 ## Build and run
 
@@ -45,7 +45,9 @@ Type an expression or press keypad keys; both share one buffer and one evaluate
 path, so keypad entry and typing behave identically. The entry is the calculator's
 display and is given a larger face than the rest of the interface (1.4em, 26
 characters wide) so long programmer expressions in any base stay readable; only its
-size is set, so its colors still come from the user's Pearl palette. Supported
+size is set, so its colors still come from the user's Pearl palette. Card content reads
+to the same middle: keys center in their cells, and the display and the status line are
+centered to match, so the card is not left-aligned under a centered keypad. Supported
 arithmetic:
 
 - `+ - * /`, `^` (right-associative), `mod(a, b)`, unary signs, parentheses,
@@ -53,9 +55,9 @@ arithmetic:
   through `src/core.zig`.
 Scientific mode (`src/modes/scientific.zig`) adds `pi` and Pearl's function set: `abs sqrt exp ln log log2
   sin cos tan asin acos atan ceil floor round trunc`. Trig is in radians. The
-  dropdown is the only gate: a function name typed while Basic is selected is
+  mode selector is the only gate: a function name typed while Basic is selected is
   reported as `UnknownFunction`. Its keys are shown in a second keypad above the
-  basic one, and it is the dropdown or a history row that switches between them.
+  basic one, and it is a mode segment or a history row that switches between them.
 Programmer mode is its own grammar (`src/modes/prog.zig`) and reads integers only, so
   decimals, scientific notation, `pi`, and every function except `mod` are
   refused there. It adds the bitwise operators `AND OR XOR NAND NOR LSH RSH`, and
@@ -86,7 +88,7 @@ block is `7 8 9` over `4 5 6` over `1 2 3`, with `÷ × − +` running down the
 right column, `0` spanning two cells, and `.` and `=` completing the bottom row.
 Above it are the clear row (`CE C ⌫`) and this grammar's function row
 (`^ ( ) mod`), which have no place in the standard block. The scientific keys
-appear above that only while the dropdown is on Scientific, in the standard
+appear above that only while Scientific is the mode in use, in the standard
 grouping order (trigonometry, its inverses, logarithms, rounding) with `pi` and
 `e` at the end, and each opens its parenthesis so one press continues into the
 argument. Constants are scientific-only: basic mode resolves names to `mod` and
@@ -104,7 +106,7 @@ mode is fractional, so `=` takes the whole bottom row after `0`.
 
 ## Units
 
-The units toggle switches the main area to its own page: a category dropdown at the
+The Units segment switches the main area to its own page: a category dropdown at the
 top, the quantity entry with its unit selector on the left, a swap button (`⇄`) in
 the middle, and the conversion result with its unit selector on the right. No unit
 notation is appended to the readings — the selector beside each names the unit. The
@@ -119,32 +121,46 @@ own inverse; only the round-trip through a swap and back is.
 Categories cover everyday units: length, area, volume, mass, speed, temperature,
 time, data, angle, pressure, energy, and power (95 units, one file per category in
 `src/modes/units/`, joined by the hub `src/modes/units.zig`). The
-page has no keypad; digits are typed in the quantity entry. Conversion happens live
-as you type, pick a unit, or change the category. The units page is not part of
+page has no keypad; digits are typed in the quantity entry. Its two halves are the same
+width and each entry and selector fills its half, so the selectors sit square under the
+entries instead of being pulled to the left, with the swap button between them.
+Conversion happens live as you type, pick a unit, or change the category. The units page is not part of
 history: a conversion is live rather than a completed calculation, and a keystroke
 cannot be told from a completed reading, so nothing on this page is ever recorded.
 History rules are unchanged for the expression modes: memory-only session, newest
 first, capped at 1000 entries, and rows can be clicked as many times as you want.
 
-The options row (mode dropdown, base selector) sits at the top of the window, so it
-stays reachable while the units page is showing, and the window refits itself for the
-page in view. The units toggle and the history toggle are grouped together at the
-right edge of that row, beside each other, anchored to the calculator column so they
-stay in place when the history panel opens. On the units page the history toggle is
-hidden — nothing on that page is recorded — and it returns for a mode that records.
+The options area sits at the top of the window, so it stays reachable while the units
+page is showing, and the window refits itself for the page in view. The mode selector is
+one linked row of mutually exclusive segments — every mode is visible at once, the one in
+use is filled with the palette accent, and switching is a single click rather than a click
+plus a popover — and the history chip ends that same row, so it reads as part of the control
+instead of a lone widget on a line by itself, anchored to the calculator column so it stays
+in place when the history panel opens. The base selector gets its own line, which only exists
+in Programmer mode, so it does not take room from the segments it belongs to. On the units
+page the history toggle is hidden — nothing on that page is recorded — and it returns for a
+mode that records.
 
 The calculator column's width is dynamic (`src/layout.zig`): it is the widest of the
-parts that share it — the options row and whichever page is in view, plus any page the
-window has measured before — and `fitWindow` sizes the window as the sum of that column,
-the margins, and the history panel's contribution. Because a horizontal Box gives any
-leftover to the child that expands, a window that is exactly the sum of its parts leaves
-nothing for the column to absorb, so the right edge of the options row — where both
-toggles sit — does not move when the panel opens or when a page is swapped. Holding the
-column to the widest page seen rather than the visible one is what keeps that edge in one
-place across a page swap; a page measured narrower cannot pull it in. The floor keeps
-basic mode at its usual size when every part measures narrower than the opening width,
-and it is enforced on the widget as well as in the arithmetic, so measurement and
-allocation agree.
+parts that share it — the options area and whichever page is in view, plus any visible
+page the window has measured while it was showing — and `fitWindow` sizes the window as
+the sum of that column, the margins, and the history panel's contribution. Because a
+horizontal Box gives any leftover to the child that expands, a window that is exactly the
+sum of its parts leaves nothing for the column to absorb, so the right edge of the options
+area — where the history toggle sits — does not move when the panel opens. A page that is hidden
+gives up its width, so leaving the units page lets the window return to the size of the
+page in view; the high-water mark is kept only while a page is showing, which stops
+content inside a page from pulling the edge back in. The panel's host takes no space while
+the panel is closed, so the closed window is one part rather than a part plus the gap a
+Box would put after a visible-but-empty child — that gap was the extra space on the right.
+The floor keeps basic mode at its
+usual size when every part measures narrower than the opening width, and it is enforced
+on the widget as well as in the arithmetic, so measurement and allocation agree.
+
+Height follows the same rule in the other direction (`layout.windowHeight`): every page is
+sized by what it actually shows, so a keypad that measures shorter than the opening height
+ends at its last row of keys instead of being stretched to a floor it does not use. The
+opening height only decides the size the window is created at before the first measurement.
 
 ## History
 
@@ -164,7 +180,7 @@ survives the run.
 
 ## Tests
 
-`zig build test` covers 71 tests across `src/core.zig`, `src/modes/basic.zig`,
+`zig build test` covers 75 tests across `src/core.zig`, `src/modes/basic.zig`,
 `src/modes/scientific.zig`, `src/modes/prog.zig`, `src/modes/units.zig`, `src/modes/units/*.zig`,
 `src/history.zig`, `src/security.zig`, `src/layout.zig`, `src/appearance/decode.zig`,
 and `src/tests.zig`:
@@ -217,8 +233,9 @@ and `src/tests.zig`:
 Window rendering is not automated; run `zig build run` to check the visual
 layout. The window is not resizable and refits itself to what is visible: it
 opens at 360×480 for Basic, grows for the Scientific keypad, grows again for the
-Programmer keypad, grows for the units page, and grows again when the history panel
-is expanded, so no key is ever reached through a scrollbar. The
+Programmer keypad, and on the units page it takes only the height its content
+needs — so switching to it lets the window shrink back — growing again when the
+history panel is expanded, so no key is ever reached through a scrollbar. The
 panel is capped at 190×240, so a long session scrolls inside it instead of
 stretching the window, and a live font/theme change refits it too. The history
 list is the only scrolling area.
