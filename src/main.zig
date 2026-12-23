@@ -25,6 +25,12 @@ const a = std.heap.c_allocator;
 
 const Key = struct { app: *App, action: keypad.Action, token: [:0]const u8 = "" };
 
+// Buttons are dropped from the keyboard focus chain, so Tab no longer stops on them.
+// Keyboard control runs through the entry, which stays focusable.
+fn noTabFocus(widget: *gtk.Widget) void {
+    widget.setCanFocus(0);
+}
+
 const DigitKey = struct { button: *gtk.Button, c: u8 };
 
 const min_window_width: c_int = layout.min_window_width;
@@ -331,6 +337,7 @@ const App = struct {
             segment.as(gtk.Widget).setTooltipText(mode_names[index]);
             w.name(segment.as(gtk.Widget), mode_names[index]);
             if (first) |anchor| segment.setGroup(anchor) else first = segment;
+            noTabFocus(segment.as(gtk.Widget));
             self.mode_pills[index] = segment;
             _ = gtk.Button.signals.clicked.connect(segment.as(gtk.Button), *App, modePicked, self, .{});
             segments.append(segment.as(gtk.Widget));
@@ -342,6 +349,7 @@ const App = struct {
         history_toggle.as(gtk.Button).setChild(w.icon(history_icon_symbol).as(gtk.Widget));
         history_toggle.as(gtk.Widget).setTooltipText("History");
         w.name(history_toggle.as(gtk.Widget), "History");
+        noTabFocus(history_toggle.as(gtk.Widget));
         self.history_toggle = history_toggle;
         _ = gtk.ToggleButton.signals.toggled.connect(history_toggle, *App, historyToggled, self, .{});
         line.append(history_toggle.as(gtk.Widget));
@@ -393,6 +401,7 @@ const App = struct {
             const segment = w.pill(label, base_values[index] == self.base);
             segment.as(gtk.Widget).setTooltipText(label);
             w.name(segment.as(gtk.Widget), label);
+            noTabFocus(segment.as(gtk.Widget));
             if (anchor) |first| segment.setGroup(first) else anchor = segment;
             self.base_pills[index] = segment;
             _ = gtk.Button.signals.clicked.connect(segment.as(gtk.Button), *App, basePicked, self, .{});
@@ -484,20 +493,17 @@ const App = struct {
         values.append(output.as(gtk.Widget));
         card.append(values.as(gtk.Widget));
 
-        // The selectors and the swap are one linked strip, so the pair reads as a
-        // single control like the mode pills instead of two boxes with a glyph
-        // floating between them. Each number sits over the unit it is in.
-        const selects = w.row(0);
+        // Space either side of the swap, so it reads as its own control between the two
+        // selects rather than being welded into the strip.
+        const selects = w.row(10);
         const selects_widget = selects.as(gtk.Widget);
-        selects_widget.addCssClass("linked");
-        // Centered content-width strip instead of filling the card, so it is only as long
-        // as the two names it shows.
         selects_widget.setHalign(.center);
         w.name(selects_widget, "Units");
 
         const swap = w.wrappingButton(swap_glyph);
         swap.as(gtk.Widget).setTooltipText("Swap");
         w.name(swap.as(gtk.Widget), "Swap");
+        noTabFocus(swap.as(gtk.Widget));
         swap.as(gtk.Widget).setValign(.fill);
         _ = gtk.Button.signals.clicked.connect(swap, *App, swapUnits, self, .{});
 
@@ -844,6 +850,7 @@ const App = struct {
     }
 
     fn addKey(self: *App, button: *gtk.Button, action: keypad.Action, token: [:0]const u8) void {
+        noTabFocus(button.as(gtk.Widget));
         const key = a.create(Key) catch return;
         key.* = .{ .app = self, .action = action, .token = token };
         _ = gtk.Button.signals.clicked.connect(button, *Key, keyPressed, key, .{});
