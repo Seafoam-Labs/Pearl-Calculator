@@ -432,7 +432,9 @@ const App = struct {
         const cat_dropdown = gtk.DropDown.newFromStrings(@ptrCast(&cat_names));
         w.name(cat_dropdown.as(gtk.Widget), "Category");
         cat_dropdown.as(gtk.Widget).setHexpand(0);
-        cat_dropdown.as(gtk.Widget).setHalign(.fill);
+        // Content-width instead of fill, so the select is only as long as the longest
+        // category name rather than the whole card.
+        cat_dropdown.as(gtk.Widget).setHalign(.center);
         cat_dropdown.as(gtk.Widget).addCssClass("pearl-select");
         self.unit_cat = cat_dropdown;
         _ = gobject.Object.signals.notify.connect(cat_dropdown.as(gobject.Object), *App, unitCatChanged, self, .{ .detail = "selected" });
