@@ -12,6 +12,7 @@ const units = @import("modes/units.zig");
 const history = @import("history.zig");
 const layout = @import("layout.zig");
 const format = @import("format.zig");
+const input = @import("input.zig");
 const decode = @import("appearance/decode.zig");
 const fallback = @import("appearance/gtk.zig");
 const monitor = @import("appearance/monitor.zig");
@@ -123,6 +124,36 @@ const App = struct {
     fn setUnitsStatus(self: *App, text: []const u8) void {
         const label = self.units_status orelse return;
         self.setText(label, text);
+    }
+
+    // Guard for text that does not come through a key event, which is paste and text set
+    // programmatically; typed characters are blocked before they reach the entry by
+    // addKeyFilter. Rewriting the text fires changed again, so the guard keeps this from
+    // feeding itself.
+    fn filterEntry(self: *App, editable: *gtk.Editable) void {
+        if (self.syncing) return;
+        const alloc = self.arena.allocator();
+        const clean = input.sanitize(alloc, std.mem.span(editable.getText()), self.mode, self.base, self.category) orelse return;
+        self.syncing = true;
+        defer self.syncing = false;
+        editable.setText(alloc.dupeSentinel(u8, clean, 0) catch return);
+    }
+
+    // A keystroke the grammar in view could never read is blocked at the key press, so it
+    // never enters the entry. The insert-prefix signal these bindings expose does not exist
+    // for a plain editable, so this is a key controller instead.
+    fn addKeyFilter(self: *App, widget: *gtk.Widget) void {
+        const filter = gtk.EventControllerKey.new();
+        _ = gtk.EventControllerKey.signals.key_pressed.connect(filter, *App, keyFiltered, self, .{});
+        widget.addController(filter.as(gtk.EventController));
+    }
+
+    fn keyFiltered(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, self: *App) callconv(.c) c_int {
+        // Shift and Lock only change which character a key produces, so the keystroke is
+        // still text and the grammar judges it; any other modifier means it is a shortcut.
+        const special = state.control_mask or state.alt_mask or state.super_mask or state.hyper_mask or state.meta_mask;
+        if (input.blocksKey(gdk.keyvalToUnicode(keyval), !special, self.mode, self.base, self.category)) return 1;
+        return 0;
     }
 
     fn showUnitsValue(self: *App, number: []const u8) void {
@@ -334,6 +365,8 @@ const App = struct {
         entry.as(gtk.Widget).addCssClass("pearl-display");
         w.name(entry.as(gtk.Widget), "Expression");
         _ = gtk.Entry.signals.activate.connect(entry, *App, entered, self, .{});
+        _ = gtk.Editable.signals.changed.connect(entry.as(gtk.Editable), *App, entryChanged, self, .{});
+        self.addKeyFilter(entry.as(gtk.Widget));
         card.append(entry.as(gtk.Widget));
         self.entry = entry;
 
@@ -433,6 +466,7 @@ const App = struct {
         w.name(quantity.as(gtk.Widget), "Quantity");
         _ = gtk.Entry.signals.activate.connect(quantity, *App, entered, self, .{});
         _ = gtk.Editable.signals.changed.connect(quantity.as(gtk.Editable), *App, unitsLive, self, .{});
+        self.addKeyFilter(quantity.as(gtk.Widget));
         self.units_entry = quantity;
         values.append(quantity.as(gtk.Widget));
 
@@ -624,8 +658,10 @@ const App = struct {
         if (self.mode == .units) self.refreshUnits();
     }
 
-    fn unitsLive(_: *gtk.Editable, self: *App) callconv(.c) void {
+    fn unitsLive(editable: *gtk.Editable, self: *App) callconv(.c) void {
         if (self.mode != .units or self.syncing) return;
+        // Filter first, so evaluation only ever sees characters this grammar can read.
+        self.filterEntry(editable);
         self.refreshUnits();
     }
 
@@ -653,6 +689,11 @@ const App = struct {
             const segment = pill orelse continue;
             if (segment.as(gtk.Button) != button) continue;
             if (segment.getActive() == 0) segment.setActive(1);
+            // Selecting a mode starts a fresh line, so nothing from the mode being left
+            // carries over. A history row is different: it recalls its own expression, so
+            // it is not cleared here.
+            self.setEntryText("");
+            self.clearUnitsBoxes();
             self.applyMode(@fromBackingInt(@intCast(index)));
             return;
         }
@@ -763,6 +804,10 @@ const App = struct {
             self.applyBase();
             return;
         }
+    }
+
+    fn entryChanged(editable: *gtk.Editable, self: *App) callconv(.c) void {
+        self.filterEntry(editable);
     }
 
     fn rowActivated(_: *gtk.ListBox, row: *gtk.ListBoxRow, self: *App) callconv(.c) void {

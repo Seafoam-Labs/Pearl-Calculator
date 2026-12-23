@@ -2,6 +2,10 @@ const std = @import("std");
 const core = @import("../core.zig");
 const basic = @import("basic.zig");
 
+/// The names this grammar reads besides the functions: exported so the keystroke filter can
+/// tell which letters a typed character could belong to.
+pub const constants = [_][]const u8{ "pi", "e" };
+
 pub const Function = enum {
     abs,
     sqrt,
@@ -48,8 +52,8 @@ pub const Function = enum {
 };
 
 fn gate(parser: *core.Parser, name: []const u8, depth: usize) core.Failure!f64 {
-    if (std.ascii.eqlIgnoreCase(name, "pi")) return std.math.pi;
-    if (std.ascii.eqlIgnoreCase(name, "e")) return std.math.e;
+    if (std.ascii.eqlIgnoreCase(name, constants[0])) return std.math.pi;
+    if (std.ascii.eqlIgnoreCase(name, constants[1])) return std.math.e;
     const function = Function.from(name) orelse return error.UnknownFunction;
     try parser.require('(');
     const first = try parser.expression(0, depth + 1);

@@ -1,8 +1,17 @@
 const std = @import("std");
 const core = @import("../core.zig");
 
+/// The names this grammar reads. Exported so the keystroke filter can tell which letters a
+/// typed character could belong to.
+pub const names = [_][]const u8{"mod"};
+
+fn acceptsName(name: []const u8) bool {
+    for (names) |known| if (std.ascii.eqlIgnoreCase(name, known)) return true;
+    return false;
+}
+
 fn gate(parser: *core.Parser, name: []const u8, depth: usize) core.Failure!f64 {
-    if (!std.ascii.eqlIgnoreCase(name, "mod")) return error.UnknownFunction;
+    if (!acceptsName(name)) return error.UnknownFunction;
     try parser.require('(');
     const first = try parser.expression(0, depth + 1);
     try parser.require(',');

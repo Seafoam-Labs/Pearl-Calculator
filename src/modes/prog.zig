@@ -46,7 +46,7 @@ pub fn evaluate(input: []const u8, base: Base, word: Word) core.Outcome {
     return .{ .value = format(raw, base, word) };
 }
 
-const Op = enum {
+pub const Op = enum {
     @"or",
     nor,
     xor,
