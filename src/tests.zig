@@ -1,22 +1,24 @@
 const std = @import("std");
 const pearl = @import("libpearl_pure");
 const glib = @import("glib2");
-const appearance = @import("appearance.zig");
+const decode = @import("appearance/decode.zig");
+const monitor = @import("appearance/monitor.zig");
 const core = @import("core.zig");
-const basic = @import("basic.zig");
-const scientific = @import("scientific.zig");
-const prog = @import("prog.zig");
+const basic = @import("modes/basic.zig");
+const scientific = @import("modes/scientific.zig");
+const prog = @import("modes/prog.zig");
 const store = @import("history.zig");
 
 test {
     _ = @import("core.zig");
-    _ = @import("basic.zig");
-    _ = @import("scientific.zig");
+    _ = @import("modes/basic.zig");
+    _ = @import("modes/scientific.zig");
     _ = @import("history.zig");
-    _ = @import("prog.zig");
+    _ = @import("modes/prog.zig");
     _ = @import("security.zig");
-    _ = @import("units.zig");
+    _ = @import("modes/units.zig");
     _ = @import("layout.zig");
+    _ = @import("format.zig");
 }
 
 test "a completed calculation can be seen in history and re-evaluated after selection" {
@@ -104,7 +106,7 @@ const palette_json = "{\"surface\":\"#141218\",\"low\":\"#1d1b20\",\"container\"
 
 const light_palette_json = "{\"surface\":\"#f8f9ff\",\"low\":\"#f2f3f9\",\"container\":\"#eceef4\",\"high\":\"#e6e8ee\",\"text\":\"#191c20\",\"secondary\":\"#42474e\",\"primary\":\"#35618e\",\"on_primary\":\"#ffffff\",\"primary_container\":\"#d1e4ff\",\"on_container\":\"#001d35\",\"outline\":\"#73777f\",\"error_color\":\"#ba1a1a\",\"error_container\":\"#ffdad6\"}";
 
-// Leak-parsed to match appearance.read: Snapshot string fields alias `alloc`, so
+// Leak-parsed to match decode.read: Snapshot string fields alias `alloc`, so
 // these tests run on arenas that outlive the snapshot.
 fn readSnapshot(alloc: std.mem.Allocator, text: []const u8) ?pearl.appearance.Snapshot {
     pearl.util.boundedJson(text, read_limit, max_depth) catch return null;
@@ -140,24 +142,24 @@ test "the app follows the user theme from Pearl's real files and reacts live to 
     if (glib.mkdirWithParents(dir, 0o700) != 0) return error.TestUnexpectedResult;
     const prefs = try std.fmt.allocPrintSentinel(alloc, "{s}/preferences.json", .{dir}, 0);
     const publication = try std.fmt.allocPrintSentinel(alloc, "{s}/appearance.json", .{dir}, 0);
-    const p: appearance.Path = .{ .preferences = prefs, .publication = publication };
+    const p: decode.Path = .{ .preferences = prefs, .publication = publication };
 
     // Pearl writes the settings document shape; the committed claim is the nested theme object.
     const settings_json = "{\"version\":1,\"theme\":{\"mode\":\"dynamic\",\"variant\":\"light\",\"scheme\":\"tonal_spot\",\"source\":\"wallpaper\",\"seed\":\"#6750a4\"}}";
     if (glib.fileSetContents(prefs, settings_json, settings_json.len, null) == 0) return error.TestUnexpectedResult;
-    try std.testing.expectEqual(pearl.selection.Variant.light, appearance.snapshotFrom(alloc, p).variant);
+    try std.testing.expectEqual(pearl.selection.Variant.light, decode.snapshotFrom(alloc, p).variant);
 
     // A minimal publication takes precedence for the palette; the committed claim
     // carries the variant when the publication has none.
     const published_json = "{\"version\":1,\"palette\":" ++ palette_json ++ "}";
     if (glib.fileSetContents(publication, published_json, published_json.len, null) == 0) return error.TestUnexpectedResult;
-    const combined = appearance.snapshotFrom(alloc, p);
+    const combined = decode.snapshotFrom(alloc, p);
     try std.testing.expectEqual(pearl.selection.Variant.light, combined.variant);
     try std.testing.expectEqualStrings("#141218", combined.palette.surface);
 
     // Live reaction: a change to the watched file fires the handler, like appearanceChanged.
     var fired = false;
-    var watch: appearance.Watch = .{};
+    var watch: monitor.Watch = .{};
     try watch.bind(publication, &fired, watchFired);
     defer watch.stop();
 
@@ -174,7 +176,7 @@ test "the app follows the user theme from Pearl's real files and reacts live to 
     try std.testing.expect(fired);
 
     // What refreshAppearance does on the event: re-read and re-apply the user's choice.
-    const refreshed = appearance.snapshotFrom(alloc, p);
+    const refreshed = decode.snapshotFrom(alloc, p);
     try std.testing.expectEqual(pearl.selection.Variant.light, refreshed.variant);
     try std.testing.expectEqualStrings("#f8f9ff", refreshed.palette.surface);
 }
@@ -185,30 +187,30 @@ test "Pearl's real file shapes decode through libpearl's wire types" {
     const alloc = arena.allocator();
 
     // Settings document shape: the committed claim is the nested theme object.
-    const settings = appearance.settingsFromText(alloc, "{\"version\":1,\"theme\":{\"mode\":\"dynamic\",\"variant\":\"light\",\"scheme\":\"tonal_spot\",\"source\":\"wallpaper\",\"seed\":\"#6750a4\"},\"font\":\"Inter\",\"font_size\":15,\"density\":\"normal\",\"reduced_motion\":false}") orelse return error.TestUnexpectedResult;
+    const settings = decode.settingsFromText(alloc, "{\"version\":1,\"theme\":{\"mode\":\"dynamic\",\"variant\":\"light\",\"scheme\":\"tonal_spot\",\"source\":\"wallpaper\",\"seed\":\"#6750a4\"},\"font\":\"Inter\",\"font_size\":15,\"density\":\"normal\",\"reduced_motion\":false}") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(pearl.selection.Variant.light, settings.variant);
     try std.testing.expectEqual(pearl.selection.Mode.dynamic, settings.mode);
     try std.testing.expectEqualStrings("Inter", settings.font);
     try std.testing.expectEqual(@as(u8, 15), settings.font_size);
 
     // Minimal publication shape: palette only, variant absent.
-    const minimal = appearance.publicationFromText(alloc, "{\"version\":1,\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
+    const minimal = decode.publicationFromText(alloc, "{\"version\":1,\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(null, minimal.variant);
     try pearl.theme.validate(minimal.palette);
     try std.testing.expectEqualStrings("#f8f9ff", minimal.palette.surface);
 
     // A publication that carries an explicit variant is honored as-is.
-    const explicit = appearance.publicationFromText(alloc, "{\"version\":1,\"variant\":\"dark\",\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
+    const explicit = decode.publicationFromText(alloc, "{\"version\":1,\"variant\":\"dark\",\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(pearl.selection.Variant.dark, explicit.variant orelse pearl.selection.Variant.light);
 
     // Full-shape Snapshot documents still take the strict contract path.
-    const full = appearance.settingsFromText(alloc, "{\"revision\":\"9\",\"mode\":\"dynamic\",\"variant\":\"light\",\"gtk_name\":\"\",\"font\":\"\",\"font_size\":14,\"density\":\"normal\",\"reduced_motion\":false,\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
+    const full = decode.settingsFromText(alloc, "{\"revision\":\"9\",\"mode\":\"dynamic\",\"variant\":\"light\",\"gtk_name\":\"\",\"font\":\"\",\"font_size\":14,\"density\":\"normal\",\"reduced_motion\":false,\"palette\":" ++ light_palette_json ++ "}") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u64, 9), full.revision);
 
     // Shapes that are neither are rejected, not guessed.
-    try std.testing.expectEqual(null, appearance.settingsFromText(alloc, "{\"theme\":\"light\"}"));
-    try std.testing.expectEqual(null, appearance.publicationFromText(alloc, "{\"version\":1}"));
-    try std.testing.expectEqual(null, appearance.settingsFromText(alloc, "not json"));
+    try std.testing.expectEqual(null, decode.settingsFromText(alloc, "{\"theme\":\"light\"}"));
+    try std.testing.expectEqual(null, decode.publicationFromText(alloc, "{\"version\":1}"));
+    try std.testing.expectEqual(null, decode.settingsFromText(alloc, "not json"));
 }
 
 test "density and style tokens from Pearl apply through libpearl's conventions" {
@@ -217,26 +219,26 @@ test "density and style tokens from Pearl apply through libpearl's conventions" 
     const alloc = arena.allocator();
 
     // Density rides Pearl's component CSS through the scoped class.
-    try std.testing.expectEqualStrings("pearl-compact", std.mem.span(appearance.densityClass(.compact) orelse return error.TestUnexpectedResult));
-    try std.testing.expectEqual(null, appearance.densityClass(.normal));
-    const settings = appearance.settingsFromText(alloc, "{\"version\":1,\"theme\":{\"variant\":\"light\"},\"density\":\"compact\"}") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("pearl-compact", std.mem.span(decode.densityClass(.compact) orelse return error.TestUnexpectedResult));
+    try std.testing.expectEqual(null, decode.densityClass(.normal));
+    const settings = decode.settingsFromText(alloc, "{\"version\":1,\"theme\":{\"variant\":\"light\"},\"density\":\"compact\"}") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(pearl.selection.Density.compact, settings.density);
 
     // Bounded tokens render only libpearl's grammar, scoped to the live variant.
     const tokens = try strictRead(alloc, "{\"revision\":\"1\",\"mode\":\"static\",\"variant\":\"light\",\"gtk_name\":\"\",\"font\":\"\",\"font_size\":14,\"density\":\"normal\",\"reduced_motion\":false,\"palette\":" ++ light_palette_json ++ ",\"style_tokens\":{\"card_radius\":12,\"motion_ms\":200}}");
-    const sheet = appearance.tokensSheet(alloc, tokens) orelse return error.TestUnexpectedResult;
+    const sheet = decode.tokensSheet(alloc, tokens) orelse return error.TestUnexpectedResult;
     try std.testing.expect(std.mem.indexOf(u8, sheet, ".pearl-root.pearl-light .pearl-card") != null);
     try std.testing.expect(std.mem.indexOf(u8, sheet, "border-radius: 12px") != null);
     try std.testing.expect(std.mem.indexOf(u8, sheet, "transition-duration: 200ms") != null);
 
     // Reduced motion zeroes token motion, and out-of-range tokens are rejected.
     const reduced = try strictRead(alloc, "{\"revision\":\"2\",\"mode\":\"static\",\"variant\":\"dark\",\"gtk_name\":\"\",\"font\":\"\",\"font_size\":14,\"density\":\"normal\",\"reduced_motion\":true,\"palette\":" ++ palette_json ++ ",\"style_tokens\":{\"motion_ms\":200}}");
-    const reduced_sheet = appearance.tokensSheet(alloc, reduced) orelse return error.TestUnexpectedResult;
+    const reduced_sheet = decode.tokensSheet(alloc, reduced) orelse return error.TestUnexpectedResult;
     try std.testing.expect(std.mem.indexOf(u8, reduced_sheet, "transition-duration: 0ms") != null);
     const out_of_range = try strictRead(alloc, "{\"revision\":\"3\",\"mode\":\"static\",\"variant\":\"dark\",\"gtk_name\":\"\",\"font\":\"\",\"font_size\":14,\"density\":\"normal\",\"reduced_motion\":false,\"palette\":" ++ palette_json ++ ",\"style_tokens\":{\"card_radius\":41}}");
-    try std.testing.expectEqual(null, appearance.tokensSheet(alloc, out_of_range));
+    try std.testing.expectEqual(null, decode.tokensSheet(alloc, out_of_range));
     const no_tokens = try strictRead(alloc, "{\"revision\":\"4\",\"mode\":\"static\",\"variant\":\"dark\",\"gtk_name\":\"\",\"font\":\"\",\"font_size\":14,\"density\":\"normal\",\"reduced_motion\":false,\"palette\":" ++ palette_json ++ "}");
-    try std.testing.expectEqual(null, appearance.tokensSheet(alloc, no_tokens));
+    try std.testing.expectEqual(null, decode.tokensSheet(alloc, no_tokens));
 }
 
 fn fontSheet(alloc: std.mem.Allocator, snapshot: pearl.appearance.Snapshot) ![:0]const u8 {

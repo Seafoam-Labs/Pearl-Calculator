@@ -5,20 +5,24 @@ const gio = @import("gio2");
 const gobject = @import("gobject2");
 const pearl = @import("libpearl");
 const core = @import("core.zig");
-const basic = @import("basic.zig");
-const scientific = @import("scientific.zig");
-const prog = @import("prog.zig");
-const units = @import("units.zig");
+const basic = @import("modes/basic.zig");
+const scientific = @import("modes/scientific.zig");
+const prog = @import("modes/prog.zig");
+const units = @import("modes/units.zig");
 const history = @import("history.zig");
 const layout = @import("layout.zig");
-const appearance = @import("appearance.zig");
+const format = @import("format.zig");
+const decode = @import("appearance/decode.zig");
+const fallback = @import("appearance/gtk.zig");
+const monitor = @import("appearance/monitor.zig");
+const keypad = @import("ui/keypad.zig");
+const measure = @import("ui/measure.zig");
 const log = std.log.scoped(.appearance);
 const w = pearl.widgets;
 
 const a = std.heap.c_allocator;
 
-const Action = enum { append, equals, clear_entry, clear_all, backspace, clear_history };
-const Key = struct { app: *App, action: Action, token: [:0]const u8 = "" };
+const Key = struct { app: *App, action: keypad.Action, token: [:0]const u8 = "" };
 
 const DigitKey = struct { button: *gtk.Button, c: u8 };
 
@@ -43,7 +47,7 @@ const swap_glyph = "\u{21c4}";
 const App = struct {
     app: *gtk.Application,
     snapshot: pearl.appearance.Snapshot = .{},
-    watch: appearance.Watch = .{},
+    watch: monitor.Watch = .{},
     appearance_arena: std.heap.ArenaAllocator = .init(a),
     font_provider: *gtk.CssProvider = undefined,
     style: *pearl.Style,
@@ -120,10 +124,10 @@ const App = struct {
                 self.showUnitsValue("");
                 self.setUnitsStatus("");
             },
-            .diagnostic => |d| self.setUnitsStatus(diagnosticText(d)),
+            .diagnostic => |d| self.setUnitsStatus(format.diagnosticText(self.arena.allocator(), d)),
             .value => |value| {
                 self.syncUnitSelectors(resolved.category, resolved.from, resolved.to);
-                self.showUnitsValue(numberPart(value.text()));
+                self.showUnitsValue(format.numberPart(value.text()));
                 self.setUnitsStatus("");
             },
         }
@@ -164,7 +168,7 @@ const App = struct {
         };
         switch (outcome) {
             .incomplete => self.setStatus(""),
-            .diagnostic => |d| self.setStatus(diagnosticText(d)),
+            .diagnostic => |d| self.setStatus(format.diagnosticText(self.arena.allocator(), d)),
             .value => |value| {
                 const shown = value.text();
                 const last = self.records.entryAt(0);
@@ -190,7 +194,7 @@ const App = struct {
         box.append(expression.as(gtk.Widget));
         const result = w.label(self.z(record.result), "pearl-secondary");
         box.append(result.as(gtk.Widget));
-        if (record.mode == .programmer) box.append(w.label(baseText(record.base), "pearl-secondary").as(gtk.Widget));
+        if (record.mode == .programmer) box.append(w.label(format.baseText(record.base), "pearl-secondary").as(gtk.Widget));
         row.setChild(box.as(gtk.Widget));
         self.list.insert(row.as(gtk.Widget), 0);
     }
@@ -209,13 +213,13 @@ const App = struct {
         window.setTitle("Calculator");
         window.setDefaultSize(min_window_width, min_window_height);
         window.setResizable(0);
-        self.snapshot = appearance.snapshot(self.appearance_arena.allocator());
+        self.snapshot = decode.snapshot(self.appearance_arena.allocator());
         self.applyTheme(self.snapshot);
         self.applyFont();
         _ = gtk.Window.signals.close_request.connect(window, *App, windowClosed, self, .{});
-        const paths = appearance.paths(self.appearance_arena.allocator());
-        _ = appearance.Watch.bind(&self.watch, paths.preferences, self, appearanceChanged) catch null;
-        _ = appearance.Watch.bind(&self.watch, paths.publication, self, appearanceChanged) catch null;
+        const paths = decode.paths(self.appearance_arena.allocator());
+        _ = monitor.Watch.bind(&self.watch, paths.preferences, self, appearanceChanged) catch null;
+        _ = monitor.Watch.bind(&self.watch, paths.publication, self, appearanceChanged) catch null;
 
         const body = w.column(body_spacing);
         const body_widget = body.as(gtk.Widget);
@@ -254,7 +258,7 @@ const App = struct {
         pages.append(self.buildUnitsCard());
         column.append(pages_widget);
 
-        self.calculator_column = boundedColumn(layout.min_column_width, 0, true, widget);
+        self.calculator_column = measure.boundedColumn(layout.min_column_width, 0, true, widget);
         return self.calculator_column.?;
     }
 
@@ -321,15 +325,15 @@ const App = struct {
         card.as(gtk.Widget).setValign(.fill);
         card.as(gtk.Widget).setVexpand(1);
 
-        const keypad = w.column(6);
-        keypad.as(gtk.Widget).setVexpand(1);
-        self.basic_grid = keypadGrid(self, &basic_keypad);
-        self.sci_grid = keypadGrid(self, &sci_keypad);
-        self.prog_grid = keypadGrid(self, &prog_keypad);
-        keypad.append(self.prog_grid.?.as(gtk.Widget));
-        keypad.append(self.sci_grid.?.as(gtk.Widget));
-        keypad.append(self.basic_grid.?.as(gtk.Widget));
-        card.append(keypad.as(gtk.Widget));
+        const grid = w.column(6);
+        grid.as(gtk.Widget).setVexpand(1);
+        self.basic_grid = keypadGrid(self, &keypad.basic_keypad);
+        self.sci_grid = keypadGrid(self, &keypad.sci_keypad);
+        self.prog_grid = keypadGrid(self, &keypad.prog_keypad);
+        grid.append(self.prog_grid.?.as(gtk.Widget));
+        grid.append(self.sci_grid.?.as(gtk.Widget));
+        grid.append(self.basic_grid.?.as(gtk.Widget));
+        card.append(grid.as(gtk.Widget));
 
         self.calc_card = card.as(gtk.Widget);
         return self.calc_card.?;
@@ -443,7 +447,7 @@ const App = struct {
         scroll.setPolicy(.never, .automatic);
         scroll.setPropagateNaturalHeight(1);
         scroll.setChild(self.list.as(gtk.Widget));
-        const capped = boundedColumn(0, layout.history_panel_height, false, scroll.as(gtk.Widget));
+        const capped = measure.boundedColumn(0, layout.history_panel_height, false, scroll.as(gtk.Widget));
         capped.setVexpand(1);
         page.append(capped);
         widget.setVisible(0);
@@ -455,13 +459,13 @@ const App = struct {
     }
 
     fn applyTheme(self: *App, snap: pearl.appearance.Snapshot) void {
-        self.style.setPalette(appearance.scope(snap.variant), snap.palette);
+        self.style.setPalette(decode.scope(snap.variant), snap.palette);
         self.style.refresh();
         if (self.window) |window| {
             const widget = window.as(gtk.Widget);
             self.style.apply(widget);
             // Density rides Pearl's component CSS through the scoped class.
-            const density = appearance.densityClass(snap.density);
+            const density = decode.densityClass(snap.density);
             if (density) |class| widget.addCssClass(class) else widget.removeCssClass("pearl-compact");
         }
         self.fitWindow();
@@ -469,7 +473,7 @@ const App = struct {
 
     fn refreshAppearance(self: *App) void {
         const alloc = self.appearance_arena.allocator();
-        const snapshot = appearance.snapshot(alloc);
+        const snapshot = decode.snapshot(alloc);
         pearl.theme.validate(snapshot.palette) catch |err| {
             log.warn("event=appearance-rejected error={s}", .{@errorName(err)});
             return;
@@ -481,17 +485,17 @@ const App = struct {
 
     fn applyFont(self: *App) void {
         const alloc = self.arena.allocator();
-        const current = appearance.scope(self.snapshot.variant);
+        const current = decode.scope(self.snapshot.variant);
         const base = pearl.theme.scopedCss(alloc, "", current, self.snapshot.palette) catch return;
         var css: [:0]const u8 = base;
-        const font = if (self.snapshot.font.len > 0) self.snapshot.font else (appearance.gtkFont() orelse "");
+        const font = if (self.snapshot.font.len > 0) self.snapshot.font else (fallback.gtkFont() orelse "");
         if (font.len > 0) {
             const quoted = std.json.Stringify.valueAlloc(alloc, self.snapshot.font, .{}) catch return;
             const size = if (self.snapshot.font_size > 0) self.snapshot.font_size else 14;
             const sheet = if (self.snapshot.reduced_motion) std.fmt.allocPrintSentinel(alloc, "{s}\n.{s} * {{ font-family: {s}; font-size: {d}px; transition-duration: 0ms; animation-duration: 0ms; }}", .{ base, current, quoted, size }, 0) else std.fmt.allocPrintSentinel(alloc, "{s}\n.{s} * {{ font-family: {s}; font-size: {d}px; }}", .{ base, current, quoted, size }, 0);
             css = sheet catch return;
         }
-        if (appearance.tokensSheet(alloc, self.snapshot)) |tokens| css = std.fmt.allocPrintSentinel(alloc, "{s}\n{s}", .{ css, tokens }, 0) catch css;
+        if (decode.tokensSheet(alloc, self.snapshot)) |tokens| css = std.fmt.allocPrintSentinel(alloc, "{s}\n{s}", .{ css, tokens }, 0) catch css;
         self.font_provider.loadFromData(css, -1);
     }
 
@@ -646,7 +650,7 @@ const App = struct {
         App.recordWidth(self.units_card, &self.units_page_width);
         const parts = [_]c_int{ self.options_width, self.calc_page_width, self.units_page_width };
         const column = layout.columnWidth(&parts);
-        if (self.calculator_column) |host| setFloor(host.as(gobject.Object), column);
+        if (self.calculator_column) |host| measure.setFloor(host.as(gobject.Object), column);
         var pmin: c_int = 0;
         var pnat: c_int = 0;
         var panel_visible = false;
@@ -725,103 +729,7 @@ const App = struct {
         self.complete();
     }
 
-    const KeypadKey = struct {
-        label: [:0]const u8,
-        token: [:0]const u8,
-        action: Action,
-        column: c_int,
-        row: c_int,
-        width: c_int = 1,
-        digit: ?u8 = null,
-    };
-
-    const basic_keypad = [_]KeypadKey{
-        .{ .label = "^", .token = "^", .action = .append, .column = 0, .row = 0 },
-        .{ .label = "(", .token = "(", .action = .append, .column = 1, .row = 0 },
-        .{ .label = ")", .token = ")", .action = .append, .column = 2, .row = 0 },
-        .{ .label = "mod", .token = "mod(", .action = .append, .column = 3, .row = 0 },
-        .{ .label = "CE", .token = "", .action = .clear_entry, .column = 0, .row = 1 },
-        .{ .label = "C", .token = "", .action = .clear_all, .column = 1, .row = 1 },
-        .{ .label = "⌫", .token = "", .action = .backspace, .column = 2, .row = 1 },
-        .{ .label = "÷", .token = "/", .action = .append, .column = 3, .row = 1 },
-        .{ .label = "7", .token = "7", .action = .append, .column = 0, .row = 2 },
-        .{ .label = "8", .token = "8", .action = .append, .column = 1, .row = 2 },
-        .{ .label = "9", .token = "9", .action = .append, .column = 2, .row = 2 },
-        .{ .label = "×", .token = "*", .action = .append, .column = 3, .row = 2 },
-        .{ .label = "4", .token = "4", .action = .append, .column = 0, .row = 3 },
-        .{ .label = "5", .token = "5", .action = .append, .column = 1, .row = 3 },
-        .{ .label = "6", .token = "6", .action = .append, .column = 2, .row = 3 },
-        .{ .label = "−", .token = "-", .action = .append, .column = 3, .row = 3 },
-        .{ .label = "1", .token = "1", .action = .append, .column = 0, .row = 4 },
-        .{ .label = "2", .token = "2", .action = .append, .column = 1, .row = 4 },
-        .{ .label = "3", .token = "3", .action = .append, .column = 2, .row = 4 },
-        .{ .label = "+", .token = "+", .action = .append, .column = 3, .row = 4 },
-        .{ .label = "0", .token = "0", .action = .append, .column = 0, .row = 5, .width = 2 },
-        .{ .label = ".", .token = ".", .action = .append, .column = 2, .row = 5 },
-        .{ .label = "=", .token = "", .action = .equals, .column = 3, .row = 5 },
-    };
-
-    const prog_keypad = [_]KeypadKey{
-        .{ .label = "AND", .token = " and ", .action = .append, .column = 0, .row = 0 },
-        .{ .label = "OR", .token = " or ", .action = .append, .column = 1, .row = 0 },
-        .{ .label = "XOR", .token = " xor ", .action = .append, .column = 2, .row = 0 },
-        .{ .label = "NOT", .token = "not(", .action = .append, .column = 3, .row = 0 },
-        .{ .label = "NAND", .token = " nand ", .action = .append, .column = 0, .row = 1 },
-        .{ .label = "NOR", .token = " nor ", .action = .append, .column = 1, .row = 1 },
-        .{ .label = "LSH", .token = " lsh ", .action = .append, .column = 2, .row = 1 },
-        .{ .label = "RSH", .token = " rsh ", .action = .append, .column = 3, .row = 1 },
-        .{ .label = "A", .token = "A", .action = .append, .column = 0, .row = 2, .digit = 'A' },
-        .{ .label = "B", .token = "B", .action = .append, .column = 1, .row = 2, .digit = 'B' },
-        .{ .label = "C", .token = "C", .action = .append, .column = 2, .row = 2, .digit = 'C' },
-        .{ .label = "D", .token = "D", .action = .append, .column = 3, .row = 2, .digit = 'D' },
-        .{ .label = "E", .token = "E", .action = .append, .column = 0, .row = 3, .width = 2, .digit = 'E' },
-        .{ .label = "F", .token = "F", .action = .append, .column = 2, .row = 3, .width = 2, .digit = 'F' },
-        .{ .label = "^", .token = "^", .action = .append, .column = 0, .row = 4 },
-        .{ .label = "(", .token = "(", .action = .append, .column = 1, .row = 4 },
-        .{ .label = ")", .token = ")", .action = .append, .column = 2, .row = 4 },
-        .{ .label = "mod", .token = " mod ", .action = .append, .column = 3, .row = 4 },
-        .{ .label = "CE", .token = "", .action = .clear_entry, .column = 0, .row = 5 },
-        .{ .label = "C", .token = "", .action = .clear_all, .column = 1, .row = 5 },
-        .{ .label = "⌫", .token = "", .action = .backspace, .column = 2, .row = 5 },
-        .{ .label = "÷", .token = "/", .action = .append, .column = 3, .row = 5 },
-        .{ .label = "7", .token = "7", .action = .append, .column = 0, .row = 6, .digit = '7' },
-        .{ .label = "8", .token = "8", .action = .append, .column = 1, .row = 6, .digit = '8' },
-        .{ .label = "9", .token = "9", .action = .append, .column = 2, .row = 6, .digit = '9' },
-        .{ .label = "×", .token = "*", .action = .append, .column = 3, .row = 6 },
-        .{ .label = "4", .token = "4", .action = .append, .column = 0, .row = 7, .digit = '4' },
-        .{ .label = "5", .token = "5", .action = .append, .column = 1, .row = 7, .digit = '5' },
-        .{ .label = "6", .token = "6", .action = .append, .column = 2, .row = 7, .digit = '6' },
-        .{ .label = "−", .token = "-", .action = .append, .column = 3, .row = 7 },
-        .{ .label = "1", .token = "1", .action = .append, .column = 0, .row = 8, .digit = '1' },
-        .{ .label = "2", .token = "2", .action = .append, .column = 1, .row = 8, .digit = '2' },
-        .{ .label = "3", .token = "3", .action = .append, .column = 2, .row = 8, .digit = '3' },
-        .{ .label = "+", .token = "+", .action = .append, .column = 3, .row = 8 },
-        .{ .label = "0", .token = "0", .action = .append, .column = 0, .row = 9, .width = 2, .digit = '0' },
-        .{ .label = "=", .token = "", .action = .equals, .column = 2, .row = 9, .width = 2 },
-    };
-
-    const sci_keypad = [_]KeypadKey{
-        .{ .label = "sin", .token = "sin(", .action = .append, .column = 0, .row = 0 },
-        .{ .label = "cos", .token = "cos(", .action = .append, .column = 1, .row = 0 },
-        .{ .label = "tan", .token = "tan(", .action = .append, .column = 2, .row = 0 },
-        .{ .label = "sqrt", .token = "sqrt(", .action = .append, .column = 3, .row = 0 },
-        .{ .label = "asin", .token = "asin(", .action = .append, .column = 0, .row = 1 },
-        .{ .label = "acos", .token = "acos(", .action = .append, .column = 1, .row = 1 },
-        .{ .label = "atan", .token = "atan(", .action = .append, .column = 2, .row = 1 },
-        .{ .label = "ln", .token = "ln(", .action = .append, .column = 3, .row = 1 },
-        .{ .label = "log", .token = "log(", .action = .append, .column = 0, .row = 2 },
-        .{ .label = "log2", .token = "log2(", .action = .append, .column = 1, .row = 2 },
-        .{ .label = "exp", .token = "exp(", .action = .append, .column = 2, .row = 2 },
-        .{ .label = "abs", .token = "abs(", .action = .append, .column = 3, .row = 2 },
-        .{ .label = "ceil", .token = "ceil(", .action = .append, .column = 0, .row = 3 },
-        .{ .label = "floor", .token = "floor(", .action = .append, .column = 1, .row = 3 },
-        .{ .label = "round", .token = "round(", .action = .append, .column = 2, .row = 3 },
-        .{ .label = "trunc", .token = "trunc(", .action = .append, .column = 3, .row = 3 },
-        .{ .label = "pi", .token = "pi", .action = .append, .column = 0, .row = 4, .width = 2 },
-        .{ .label = "e", .token = "e", .action = .append, .column = 2, .row = 4, .width = 2 },
-    };
-
-    fn keypadGrid(self: *App, entries: []const KeypadKey) *gtk.Widget {
+    fn keypadGrid(self: *App, entries: []const keypad.KeypadKey) *gtk.Widget {
         const grid = gtk.Grid.new();
         grid.setColumnHomogeneous(1);
         grid.setRowHomogeneous(1);
@@ -837,7 +745,7 @@ const App = struct {
         return grid.as(gtk.Widget);
     }
 
-    fn addKey(self: *App, button: *gtk.Button, action: Action, token: [:0]const u8) void {
+    fn addKey(self: *App, button: *gtk.Button, action: keypad.Action, token: [:0]const u8) void {
         const key = a.create(Key) catch return;
         key.* = .{ .app = self, .action = action, .token = token };
         _ = gtk.Button.signals.clicked.connect(button, *Key, keyPressed, key, .{});
@@ -859,107 +767,14 @@ const App = struct {
     }
 };
 
-const floor_key = "pearl-floor-minimum";
-const cap_key = "pearl-natural-cap";
-
-fn intData(host: *gobject.Object, key: [*:0]const u8) c_int {
-    const data = host.getData(key) orelse return 0;
-    return @intCast(@intFromPtr(data));
-}
-
-fn setIntData(host: *gobject.Object, key: [*:0]const u8, value: c_int) void {
-    host.setData(key, @ptrFromInt(@as(usize, @intCast(value))));
-}
-
-fn setFloor(host: *gobject.Object, minimum: c_int) void {
-    setIntData(host, floor_key, minimum);
-}
-
-// One wrapper that either floors the natural width (the calculator column) or
-// caps the natural height (the history panel); a zero bound means unbounded.
-fn boundedColumn(floor: c_int, cap: c_int, expand: bool, child: *gtk.Widget) *gtk.Widget {
-    const Layout = struct {
-        fn mode(_: *gtk.Widget) callconv(.c) gtk.SizeRequestMode {
-            return .height_for_width;
-        }
-        fn measure(host: *gtk.Widget, orientation: gtk.Orientation, for_size: c_int, minimum: *c_int, natural: *c_int, minimum_baseline: *c_int, natural_baseline: *c_int) callconv(.c) void {
-            minimum.* = 0;
-            natural.* = 0;
-            minimum_baseline.* = -1;
-            natural_baseline.* = -1;
-            const inner = host.getFirstChild() orelse return;
-            if (inner.getVisible() == 0) return;
-            const floor_bound = intData(host.as(gobject.Object), floor_key);
-            if (floor_bound > 0) {
-                inner.measure(orientation, for_size, minimum, natural, null, null);
-                if (orientation == .horizontal) natural.* = @max(natural.*, floor_bound);
-                return;
-            }
-            inner.measure(orientation, for_size, minimum, natural, minimum_baseline, natural_baseline);
-            const cap_bound = intData(host.as(gobject.Object), cap_key);
-            if (orientation == .vertical and cap_bound > 0) natural.* = @max(minimum.*, @min(natural.*, cap_bound));
-        }
-        fn allocate(host: *gtk.Widget, available: c_int, height: c_int, baseline: c_int) callconv(.c) void {
-            const inner = host.getFirstChild() orelse return;
-            if (inner.getVisible() == 0) return;
-            const area: gtk.Allocation = .{ .f_x = 0, .f_y = 0, .f_width = available, .f_height = height };
-            inner.sizeAllocate(&area, baseline);
-        }
-    };
-
-    const host = w.column(0);
-    setIntData(host.as(gobject.Object), floor_key, floor);
-    setIntData(host.as(gobject.Object), cap_key, cap);
-    if (expand) {
-        host.as(gtk.Widget).setHexpand(1);
-        host.as(gtk.Widget).setVexpand(1);
-    }
-    host.as(gtk.Widget).setLayoutManager(gtk.CustomLayout.new(Layout.mode, Layout.measure, Layout.allocate).as(gtk.LayoutManager));
-    host.append(child);
-    return host.as(gtk.Widget);
-}
-
 fn appearanceChanged(context: *anyopaque) callconv(.c) void {
     const self: *App = @ptrCast(@alignCast(context));
     self.refreshAppearance();
 }
 
 fn windowClosed(_: *gtk.Window, self: *App) callconv(.c) c_int {
-    appearance.Watch.stop(&self.watch);
+    monitor.Watch.stop(&self.watch);
     return 0; // not handled: let the window close normally
-}
-
-fn baseText(base: core.Base) [*:0]const u8 {
-    return switch (base) {
-        .bin => "BIN",
-        .oct => "OCT",
-        .dec => "DEC",
-        .hex => "HEX",
-    };
-}
-
-fn failureText(kind: core.Failure) []const u8 {
-    return switch (kind) {
-        error.Incomplete => "Incomplete expression",
-        error.Syntax => "Syntax error",
-        error.UnknownFunction => "Unknown function",
-        error.UnknownUnit => "Unknown unit",
-        error.DivisionByZero => "Division by zero",
-        error.Domain => "Out of range",
-        error.Overflow => "Overflow",
-        error.NumberFormat => "Invalid number",
-        error.Limit => "Too complex",
-    };
-}
-
-fn diagnosticText(d: core.Diagnostic) []const u8 {
-    var buf: [128]u8 = undefined;
-    return std.fmt.bufPrint(&buf, "{s} at position {d}", .{ failureText(d.kind), d.position + 1 }) catch failureText(d.kind);
-}
-
-fn numberPart(text: []const u8) []const u8 {
-    const space = std.mem.indexOfScalar(u8, text, ' ') orelse return text;
-    return text[0..space];
 }
 
 // Every visibility toggle goes through here: the widgets are stored as their

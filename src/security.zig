@@ -1,9 +1,9 @@
 const std = @import("std");
 const core = @import("core.zig");
-const basic = @import("basic.zig");
-const scientific = @import("scientific.zig");
-const prog = @import("prog.zig");
-const units = @import("units.zig");
+const basic = @import("modes/basic.zig");
+const scientific = @import("modes/scientific.zig");
+const prog = @import("modes/prog.zig");
+const units = @import("modes/units.zig");
 
 fn unitsGrammar(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or std.ascii.isWhitespace(c) or c == '+' or c == '-';

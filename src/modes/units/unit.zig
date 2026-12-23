@@ -1,6 +1,6 @@
 
 const std = @import("std");
-const core = @import("../core.zig");
+const core = @import("../../core.zig");
 
 pub const Unit = struct { symbol: [*:0]const u8, scale: f64, offset: f64 };
 

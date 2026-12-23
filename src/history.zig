@@ -1,7 +1,7 @@
 const std = @import("std");
 const core = @import("core.zig");
-const basic = @import("basic.zig");
-const scientific = @import("scientific.zig");
+const basic = @import("modes/basic.zig");
+const scientific = @import("modes/scientific.zig");
 
 pub const limit = 1000;
 

@@ -51,12 +51,12 @@ arithmetic:
 - `+ - * /`, `^` (right-associative), `mod(a, b)`, unary signs, parentheses,
   decimals, and scientific notation (`1e308`) — available in both modes, and shared
   through `src/core.zig`.
-Scientific mode (`src/scientific.zig`) adds `pi` and Pearl's function set: `abs sqrt exp ln log log2
+Scientific mode (`src/modes/scientific.zig`) adds `pi` and Pearl's function set: `abs sqrt exp ln log log2
   sin cos tan asin acos atan ceil floor round trunc`. Trig is in radians. The
   dropdown is the only gate: a function name typed while Basic is selected is
   reported as `UnknownFunction`. Its keys are shown in a second keypad above the
   basic one, and it is the dropdown or a history row that switches between them.
-Programmer mode is its own grammar (`src/prog.zig`) and reads integers only, so
+Programmer mode is its own grammar (`src/modes/prog.zig`) and reads integers only, so
   decimals, scientific notation, `pi`, and every function except `mod` are
   refused there. It adds the bitwise operators `AND OR XOR NAND NOR LSH RSH`, and
   `NOT(a)` as the only function, which is also the only way `mod` can be written
@@ -118,7 +118,7 @@ own inverse; only the round-trip through a swap and back is.
 
 Categories cover everyday units: length, area, volume, mass, speed, temperature,
 time, data, angle, pressure, energy, and power (95 units, one file per category in
-`src/units/`, joined by the hub `src/units.zig`). The
+`src/modes/units/`, joined by the hub `src/modes/units.zig`). The
 page has no keypad; digits are typed in the quantity entry. Conversion happens live
 as you type, pick a unit, or change the category. The units page is not part of
 history: a conversion is live rather than a completed calculation, and a keystroke
@@ -164,14 +164,14 @@ survives the run.
 
 ## Tests
 
-`zig build test` covers 63 tests across `src/core.zig`, `src/basic.zig`,
-`src/scientific.zig`, `src/prog.zig`, `src/units.zig`, `src/units/*.zig`,
-`src/history.zig`, `src/security.zig`, `src/layout.zig`, `src/appearance.zig`,
+`zig build test` covers 71 tests across `src/core.zig`, `src/modes/basic.zig`,
+`src/modes/scientific.zig`, `src/modes/prog.zig`, `src/modes/units.zig`, `src/modes/units/*.zig`,
+`src/history.zig`, `src/security.zig`, `src/layout.zig`, `src/appearance/decode.zig`,
 and `src/tests.zig`:
 
 - Exhaustive binary operators and `mod` over the operand set, exhaustive
   single-token inputs, precedence and associativity, display formatting, every
-  outcome class, resource limits, and a fuzz pass — in `src/basic.zig`.
+  outcome class, resource limits, and a fuzz pass — in `src/modes/basic.zig`.
 - Exhaustive scientific functions over the operand set (domain, overflow, and
   the basic-mode gate for every function name).
 - Constants, function precedence, and case-insensitive names in scientific
@@ -237,15 +237,17 @@ file monitor and the committed read happens once at startup.
 | Path | Role |
 | --- | --- |
 | `src/core.zig` | Shared types, limits, formatting, and the grammar skeleton the f64 modes share |
-| `src/basic.zig` | Basic grammar: decimal numbers, `+ - * / ^`, `mod(a,b)`, and its tests |
-| `src/scientific.zig` | Scientific grammar: the function gate, constants, and its tests |
-| `src/prog.zig` | Programmer grammar: word arithmetic, bitwise operators, bases, and its tests |
+| `src/modes/basic.zig` | Basic grammar: decimal numbers, `+ - * / ^`, `mod(a,b)`, and its tests |
+| `src/modes/scientific.zig` | Scientific grammar: the function gate, constants, and its tests |
+| `src/modes/prog.zig` | Programmer grammar: word arithmetic, bitwise operators, bases, and its tests |
 | `src/history.zig` | Session record and its tests |
-| `src/units.zig` | Units hub: the category list, table mapping, display names, default pairs, entry parsing, the swap, and the cross-category tests |
-| `src/units/unit.zig` | Shared unit shape, conversion formula (affine or proportional), grammar, and the ground-truth test helper |
-| `src/units/<category>.zig` | One file per category: its table, display name, default pair, and its own ground-truth tests |
+| `src/modes/units.zig` | Units hub: the category list, table mapping, display names, default pairs, entry parsing, the swap, and the cross-category tests |
+| `src/modes/units/unit.zig` | Shared unit shape, conversion formula (affine or proportional), grammar, and the ground-truth test helper |
+| `src/modes/units/<category>.zig` | One file per category: its table, display name, default pair, and its own ground-truth tests |
 | `src/security.zig` | Input-surface tests: refused bytes, closed name resolution, buffer bounds |
-| `src/appearance.zig` | Pure appearance contract, using only libpearl's types: bounded parse of the committed Pearl `theme` section, the GTK fallback, resolution order, scope, config path, and its tests |
+| `src/appearance/decode.zig` | Pure appearance contract, using only libpearl's types: bounded parse of Pearl's published and committed documents, resolution order, scope, density class, token sheet, config paths, and its tests |
+| `src/appearance/gtk.zig` | The startup-only GTK settings fallback: preferred-dark flag and font name |
+| `src/appearance/monitor.zig` | The live file watch on Pearl's committed and published files, including atomic writes |
 | `src/tests.zig` | Aggregated contracts, including the end-to-end history test |
 | `src/main.zig` | libpearl UI: keypad, entry, mode and base selectors, units page, history panel, clock toggle |
 | `packaging/` | Desktop entry, icon, and AppStream metadata |

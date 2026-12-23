@@ -1,6 +1,6 @@
 
 const std = @import("std");
-const core = @import("core.zig");
+const core = @import("../core.zig");
 
 const length = @import("units/length.zig");
 const area = @import("units/area.zig");

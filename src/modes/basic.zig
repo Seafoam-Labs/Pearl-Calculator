@@ -1,5 +1,5 @@
 const std = @import("std");
-const core = @import("core.zig");
+const core = @import("../core.zig");
 
 fn gate(parser: *core.Parser, name: []const u8, depth: usize) core.Failure!f64 {
     if (!std.ascii.eqlIgnoreCase(name, "mod")) return error.UnknownFunction;
