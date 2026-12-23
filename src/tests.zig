@@ -1,5 +1,5 @@
 const std = @import("std");
-const pearl = @import("libpearl_pure");
+const pearl = @import("pearl_pure.zig");
 const glib = @import("glib2");
 const decode = @import("appearance/decode.zig");
 const monitor = @import("appearance/monitor.zig");

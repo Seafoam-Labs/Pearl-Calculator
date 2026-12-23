@@ -5,7 +5,3 @@ zig-out/
 # Vendored dependency cache (fetched from build.zig.zon)
 zig-pkg/
 
-# libpearl is resolved as a sibling checkout or a packaging symlink, not
-# committed here.
-libpearl
-

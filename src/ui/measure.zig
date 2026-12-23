@@ -1,6 +1,6 @@
 const gtk = @import("gtk4");
 const gobject = @import("gobject2");
-const pearl = @import("libpearl");
+const pearl = @import("../pearl.zig");
 const w = pearl.widgets;
 
 const floor_key = "pearl-floor-minimum";

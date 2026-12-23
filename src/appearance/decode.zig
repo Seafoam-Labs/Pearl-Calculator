@@ -1,6 +1,6 @@
 const std = @import("std");
 const glib = @import("glib2");
-const pearl = @import("libpearl_pure");
+const pearl = @import("../pearl_pure.zig");
 const fallback = @import("gtk.zig");
 
 pub const read_limit: usize = 65536;
