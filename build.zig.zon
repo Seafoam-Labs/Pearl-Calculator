@@ -3,7 +3,7 @@
     .fingerprint = 0xf825ca7d2301a6b,
     .version = "0.1.0",
     .minimum_zig_version = "0.17.1",
-    .paths = .{ "build.zig", "build.zig.zon", ".zigversion", "src", "packaging", "README.md" },
+    .paths = .{ "build.zig", "build.zig.zon", ".zigversion", "src", "packaging", "README.md", "LICENSE" },
     .dependencies = .{
         .translate_c = .{
             .url = "https://codeberg.org/ziglang/translate-c/archive/2.0.2.tar.gz",

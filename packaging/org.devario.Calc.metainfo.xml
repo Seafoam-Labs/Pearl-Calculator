@@ -4,7 +4,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
   <developer id="org.devario"><name>Devario Calculator contributors</name></developer>
-  <url type="homepage">https://github.com/Seafoam-Labs/Devaro-Calc</url>
+  <url type="homepage">https://github.com/Seafoam-Labs/Pearl-Calculator</url>
   <content_rating type="oars-1.1"/>
   <name>Devario Calculator</name>
   <summary>Calculator with a keypad, direct entry, and session history</summary>
