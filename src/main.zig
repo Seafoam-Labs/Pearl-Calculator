@@ -116,7 +116,9 @@ const App = struct {
     }
 
     fn setText(self: *App, label: *gtk.Label, text: []const u8) void {
-        label.setText(self.z(text));
+        const sentinel = self.z(text);
+        label.setText(sentinel);
+        label.as(gtk.Widget).setTooltipText(if (text.len > 0) sentinel else null);
         // The line exists only to carry a message, so an empty one takes no room.
         // Left visible it keeps a blank line in the card whether or not there is a
         // diagnostic to show.
@@ -130,6 +132,12 @@ const App = struct {
     fn setUnitsStatus(self: *App, text: []const u8) void {
         const label = self.units_status orelse return;
         self.setText(label, text);
+    }
+
+    fn setDiagnostic(self: *App, label: *gtk.Label, d: core.Diagnostic) void {
+        const alloc = self.arena.allocator();
+        self.setText(label, format.diagnosticText(alloc, d));
+        label.as(gtk.Widget).setTooltipText(self.z(format.diagnosticTooltipText(alloc, d)));
     }
 
     // Guard for text that does not come through a key event, which is paste and text set
@@ -176,7 +184,9 @@ const App = struct {
                 self.showUnitsValue("");
                 self.setUnitsStatus("");
             },
-            .diagnostic => |d| self.setUnitsStatus(format.diagnosticText(self.arena.allocator(), d)),
+            .diagnostic => |d| {
+                if (self.units_status) |label| self.setDiagnostic(label, d);
+            },
             .value => |value| {
                 self.syncUnitSelectors(resolved.category, resolved.from, resolved.to);
                 self.showUnitsValue(format.numberPart(value.text()));
@@ -185,25 +195,33 @@ const App = struct {
         }
     }
 
-    fn appendToken(self: *App, token: []const u8) void {
-        const text = std.mem.span(self.entry.as(gtk.Editable).getText());
+    fn appendToken(self: *App, token: [:0]const u8) void {
+        const editable = self.entry.as(gtk.Editable);
+        editable.deleteSelection();
+        const text = std.mem.span(editable.getText());
         if (token.len > core.input_limit - text.len) return;
-        const next = std.fmt.allocPrintSentinel(a, "{s}{s}", .{ text, token }, 0) catch return;
-        defer a.free(next);
-        self.entry.as(gtk.Editable).setText(next);
+        var position = editable.getPosition();
+        editable.insertText(token, @intCast(token.len), &position);
+        editable.setPosition(position);
     }
 
     fn backspace(self: *App) void {
-        const text = std.mem.span(self.entry.as(gtk.Editable).getText());
-        if (text.len == 0) return;
-        const next = a.dupeSentinel(u8, text[0 .. text.len - 1], 0) catch return;
-        defer a.free(next);
-        self.entry.as(gtk.Editable).setText(next);
+        const editable = self.entry.as(gtk.Editable);
+        var start: c_int = 0;
+        var end: c_int = 0;
+        if (editable.getSelectionBounds(&start, &end) != 0) {
+            editable.deleteSelection();
+            return;
+        }
+        const position = editable.getPosition();
+        if (position == 0) return;
+        editable.deleteText(position - 1, position);
     }
 
     fn setEntryText(self: *App, text: []const u8) void {
-        const sentinel = self.z(text);
-        self.entry.as(gtk.Editable).setText(sentinel);
+        const editable = self.entry.as(gtk.Editable);
+        editable.setText(self.z(text));
+        editable.setPosition(-1);
     }
 
     fn complete(self: *App) void {
@@ -220,14 +238,14 @@ const App = struct {
         };
         switch (outcome) {
             .incomplete => self.setStatus(""),
-            .diagnostic => |d| self.setStatus(format.diagnosticText(self.arena.allocator(), d)),
+            .diagnostic => |d| self.setDiagnostic(self.status, d),
             .value => |value| {
                 const shown = value.text();
                 const last = self.records.entryAt(0);
                 if (last == null or !std.mem.eql(u8, query, last.?.result)) {
                     const record = self.records.append(query, shown, self.mode, if (self.mode == .programmer) self.base else .dec);
                     const entry = record catch {
-                        self.setStatus("The history is full and this entry could not be stored.");
+                        self.setStatus("History full");
                         return;
                     };
                     self.addRow(entry);
@@ -380,6 +398,9 @@ const App = struct {
 
         self.status = w.label("", "pearl-secondary");
         self.status.setXalign(0.5);
+        self.status.as(gtk.Widget).setHexpand(1);
+        self.status.setEllipsize(.end);
+        self.status.setMaxWidthChars(26);
         self.setStatus("");
         card.append(self.status.as(gtk.Widget));
 
@@ -514,6 +535,9 @@ const App = struct {
 
         self.units_status = w.label("", "pearl-secondary");
         self.units_status.?.setXalign(0.5);
+        self.units_status.?.as(gtk.Widget).setHexpand(1);
+        self.units_status.?.setEllipsize(.end);
+        self.units_status.?.setMaxWidthChars(26);
         self.setUnitsStatus("");
         card.append(self.units_status.?.as(gtk.Widget));
 

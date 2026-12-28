@@ -74,8 +74,8 @@ Programmer mode is its own grammar (`src/modes/prog.zig`) and reads integers onl
   (`prog.default_word`); the core accepts byte, word, dword, and qword, so a
   picker can be added later.
 - Limits are 512 input characters, 256 tokens, 32 nesting levels, and 256
-  operations. Malformed input produces a diagnostic with the failure kind and
-  the caret position rather than a crash.
+  operations. Malformed input shows a short human-readable message and character
+  position, with the original diagnostic available in the tooltip, rather than crashing.
 
 Keypad (always shown) follows the standard calculator arrangement: the digit
 block is `7 8 9` over `4 5 6` over `1 2 3`, with `÷ × − +` running down the
