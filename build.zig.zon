@@ -1,7 +1,7 @@
 .{
     .name = .devario_calc,
     .fingerprint = 0xf825ca7d2301a6b,
-    .version = "0.1.0",
+    .version = "0.1.1",
     .minimum_zig_version = "0.17.1",
     .paths = .{ "build.zig", "build.zig.zon", ".zigversion", "src", "packaging", "README.md", "LICENSE" },
     .dependencies = .{

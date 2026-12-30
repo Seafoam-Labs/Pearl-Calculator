@@ -1,6 +1,6 @@
 pkgbase=pearl-calculator
 pkgname=pearl-calculator
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='Basic calculator with a keypad, direct entry, and session history'
 arch=('x86_64' 'aarch64')
@@ -9,7 +9,7 @@ license=('GPL-3.0-only')
 depends=('libpearl>=0.1.0' 'gtk4>=4.16' 'glib2')
 makedepends=('zig=0.17.1' 'pkgconf' 'libpearl>=0.1.0' 'gtk4>=4.16' 'glib2')
 checkdepends=('desktop-file-utils' 'appstream')
-source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/$pkgver.tar.gz")
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {
