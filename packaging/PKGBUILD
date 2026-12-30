@@ -1,4 +1,4 @@
-pkgname=devario-calc
+pkgname=pearl-calculator
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Basic calculator with a keypad, direct entry, and session history'

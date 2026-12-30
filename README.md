@@ -19,7 +19,7 @@ zig build run
 zig build test
 ```
 
-The executable is `zig-out/bin/devario-calc`. Use `zig build --prefix PATH` to
+The executable is `zig-out/bin/pearl-calculator`. Use `zig build --prefix PATH` to
 stage elsewhere. `zig build test` runs headless: the test module covers the
 pure contracts only, so no display is needed.
 
@@ -29,7 +29,7 @@ palette handling are implemented by the calculator itself in `src/appearance/dec
 
 ## Namespace
 
-Application ID `org.devario.Calc`, binary `devario-calc`, GPL-3.0-only. The
+Application ID `org.devario.Calc`, binary `pearl-calculator`, GPL-3.0-only. The
 desktop entry, icon, and metainfo file are installed under the application ID
 following the Coral convention.
 

@@ -22,7 +22,7 @@
     <keyword>bitwise</keyword>
   </keywords>
   <launchable type="desktop-id">org.devario.Calc.desktop</launchable>
-  <provides><binary>devario-calc</binary></provides>
+  <provides><binary>pearl-calculator</binary></provides>
   <releases>
     <release version="0.1.0" date="2026-12-21"/>
   </releases>

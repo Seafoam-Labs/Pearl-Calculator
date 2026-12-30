@@ -2,7 +2,7 @@
 Type=Application
 Name=Devario Calculator
 Comment=Basic calculator with a keypad, direct entry, and session history
-Exec=devario-calc
+Exec=pearl-calculator
 Icon=org.devario.Calc
 Terminal=false
 Categories=GTK;Utility;Calculator;

@@ -10,7 +10,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const app_id = "org.devario.Calc";
-    const binary = "devario-calc";
+    const binary = "pearl-calculator";
 
     const root_module = createModule(b, b.path("src/main.zig"), target, optimize, gobject_dep);
     const exe = b.addExecutable(.{
@@ -23,7 +23,7 @@ pub fn build(b: *std.Build) void {
     b.installFile("packaging/org.devario.Calc.metainfo.xml", b.fmt("share/metainfo/{s}.metainfo.xml", .{app_id}));
     b.installFile("packaging/org.devario.Calc.svg", b.fmt("share/icons/hicolor/scalable/apps/{s}.svg", .{app_id}));
 
-    const run_step = b.step("run", "Run devario-calc");
+    const run_step = b.step("run", "Run pearl-calculator");
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.addPassthruArgs();
     run_step.dependOn(&run_cmd.step);
