@@ -1,0 +1,34 @@
+pkgname=devario-calc
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Basic calculator with a keypad, direct entry, and session history'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Seafoam-Labs/Pearl-Calculator'
+license=('GPL-3.0-only')
+depends=('libpearl>=0.1.0' 'gtk4>=4.16' 'glib2')
+makedepends=('git' 'zig=0.17.1' 'pkgconf' 'libpearl>=0.1.0' 'gtk4>=4.16' 'glib2')
+checkdepends=('desktop-file-utils' 'appstream')
+source=("Pearl-Calculator::git+$url.git#commit=34b8ca52fd970f95d27d752efbda6056c8442ce9")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/Pearl-Calculator"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$srcdir/zig-cache}"
+    zig build --fetch=all || echo 'warning: Zig dependency warm-up failed; build will fetch' >&2
+    zig build -Doptimize=safe -Dcpu=baseline
+}
+
+check() {
+    cd "$srcdir/Pearl-Calculator"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$srcdir/zig-cache}"
+    zig build test -Doptimize=safe -Dcpu=baseline
+    desktop-file-validate packaging/org.devario.Calc.desktop
+    appstreamcli validate --no-net packaging/org.devario.Calc.metainfo.xml
+}
+
+package() {
+    cd "$srcdir/Pearl-Calculator"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$srcdir/zig-cache}"
+    zig build install --prefix "$pkgdir/usr" -Doptimize=safe -Dcpu=baseline
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
